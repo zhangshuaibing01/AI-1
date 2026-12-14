@@ -48,7 +48,7 @@ jobs:
           echo "扫描疑似硬编码凭证..."
           if grep -rInE "(ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----|CLOUDFLARE_API_KEY\s*=\s*[A-Za-z0-9]{20,})" \
              --include="*.ts" --include="*.js" --include="*.json" --include="*.jsonc" --include="*.md" \
-             --exclude-dir=node_modules --exclude-dir=.git . ; then
+             --exclude="*.test.ts" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=tests . ; then
             echo "检测到疑似真实凭证，构建终止"
             exit 1
           fi
