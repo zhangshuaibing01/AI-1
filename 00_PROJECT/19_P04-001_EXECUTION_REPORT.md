@@ -10,12 +10,12 @@
 
 | 项 | 值 |
 | --- | --- |
-| GitHub 功能提交 | `7b4fc92920c0d705ad187b7503baa81f736b8adb` |
-| GitHub Actions CI | <https://github.com/zhangshuaibing01/AI-1/actions/runs/49333479786>（提交 `d506039d1b58ed37c0486b6abdb2d4d6a71500cf`，成功） |
-| Cloudflare Worker | `ai-1`，版本 `a8f97b55-2837-4d49-817c-94f1b6e56b4b` |
+| GitHub 功能提交 | `7b4fc92920c0d705ad187b7503baa81f736b8adb`（产品库）+ `d9cfae1b01b5a380d1ff9fce1bd5cddfc25252f2`（合成父节点标记） |
+| GitHub Actions CI | <https://github.com/zhangshuaibing01/AI-1/actions/runs/49335381537>（提交 `a6c4894db991570b5740d70017ff927203c1364f`，成功） |
+| Cloudflare Worker | `ai-1`，版本 `4a0e3304-feaf-4001-bad1-4df7e3b6e44d` |
 | 生产页面 | `https://ai-1.sorilo-uk.com/products`（未登录 302 到 `/login`） |
 | 生产接口 | `/api/products/*`（未登录 401） |
-| 数据库迁移 | `0006_product_catalog.sql`（本地 / test / 生产均已应用） |
+| 数据库迁移 | `0006_product_catalog.sql` + `0007_product_parent_synthetic.sql`（本地 / test / 生产均已应用） |
 | 生产 D1 | `ai-1-db`（`6fb414f4-d9e8-4ab6-8b1d-071c8a3f3232`） |
 
 ## 三、新增与修改文件
@@ -23,6 +23,7 @@
 新增：
 
 - `05_DATA/migrations/0006_product_catalog.sql`
+- `05_DATA/migrations/0007_product_parent_synthetic.sql`
 - `src/products.ts`
 - `src/products-api.ts`
 - `public/products.html`
@@ -56,7 +57,7 @@
 | --- | --- |
 | 店铺数 | 28 |
 | 产品记录总数 | 1757 |
-| 父 ASIN 节点 | 223 |
+| 父 ASIN 节点 | 223（全部为 `is_synthetic=1` 的分组节点；上游无独立父体记录，未冒充真实父体） |
 | 子 ASIN | 1063 |
 | 独立产品 | 548 |
 | 待识别关系 | 146 |
