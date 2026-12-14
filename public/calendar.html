@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>运营日历 · AI-1</title>
+<link rel="icon" href="/favicon.svg" />
+<link rel="stylesheet" href="/styles.css" />
+<style>
+  .cal-shell { max-width: 1320px; margin: 0 auto; padding: 18px 20px 50px; }
+  .cal-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .cal-top h1 { font-size: 22px; margin: 0 0 4px; }
+  .cal-sub { color: var(--ink-3); font-size: 12px; }
+  .cal-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .cal-toolbar .grow { flex: 1 1 auto; }
+  .view-btns { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fff; }
+  .view-btns button { border: 0; background: #fff; padding: 7px 11px; font-size: 12px; cursor: pointer; border-right: 1px solid var(--line); }
+  .view-btns button:last-child { border-right: 0; }
+  .view-btns button.active { background: var(--brand); color: #fff; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .filters select, .filters input { font-size: 12px; padding: 6px 8px; width: auto; min-width: 132px; }
+  .filters #f-product { min-width: 230px; }
+  .view-day .cal-dow { display: none; }
+  .cal-title { font-size: 18px; font-weight: 700; min-width: 150px; }
+  .calendar { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .cal-dow { display: grid; grid-template-columns: repeat(7,1fr); background: #f7f9fc; border-bottom: 1px solid var(--line); }
+  .cal-dow div { padding: 8px 10px; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+  .cal-week { border-bottom: 1px solid var(--line); position: relative; }
+  .cal-week:last-child { border-bottom: 0; }
+  .cal-days { display: grid; grid-template-columns: repeat(7,1fr); }
+  .cal-day { min-height: 76px; border-right: 1px solid var(--line); padding: 6px 8px; cursor: pointer; position: relative; background: #fff; }
+  .cal-day:last-child { border-right: 0; }
+  .cal-day:hover { background: #f8fbff; }
+  .cal-day.other { background: #fbfcfe; color: #a4b0c4; }
+  .cal-day.today .num { background: var(--brand); color: #fff; }
+  .cal-day .num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; font-size: 12px; }
+  .cal-day .cnt { position: absolute; right: 8px; top: 8px; font-size: 10px; color: var(--ink-3); }
+  .cal-lanes { display: grid; grid-template-columns: repeat(7,1fr); gap: 4px 0; padding: 0 4px 6px; }
+  .cal-bar { grid-row: auto; border-radius: 6px; color: #fff; font-size: 11px; padding: 4px 7px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cal-bar.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .cal-bar.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .year-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; padding: 14px; }
+  .year-month { border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; background: #fff; }
+  .year-month:hover { border-color: var(--brand); }
+  .year-month h4 { margin: 0 0 6px; font-size: 13px; }
+  .mini-grid { display: grid; grid-template-columns: repeat(7,1fr); gap: 2px; font-size: 9px; color: var(--ink-3); }
+  .mini-grid span { text-align: center; padding: 2px 0; border-radius: 3px; }
+  .mini-grid span.has { background: #dbe6ff; color: #1e46c4; }
+  .day-list { padding: 12px; }
+  .day-item { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-bottom: 1px dashed var(--line); cursor: pointer; }
+  .day-item:hover { background: #f8fbff; }
+  .day-item .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: 0 0 auto; }
+  .month-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; padding: 12px; }
+  .month-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fff; }
+  .month-card h4 { margin: 0 0 6px; font-size: 13px; }
+  .month-card .item { font-size: 11px; color: var(--ink-3); padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-mask { position: fixed; inset: 0; background: rgba(16,24,40,.45); display: none; align-items: center; justify-content: center; padding: 18px; z-index: 80; }
+  .modal-mask.show { display: flex; }
+  .modal { background: #fff; border-radius: 16px; width: 100%; max-width: 600px; max-height: 88vh; overflow: auto; }
+  .modal header { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .modal header h3 { margin: 0; font-size: 15px; }
+  .modal .body { padding: 14px 18px; }
+  .modal .foot { padding: 12px 18px; border-top: 1px solid var(--line); text-align: right; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form-grid .full { grid-column: 1 / -1; }
+  label.f { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+  .banner { display: none; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 10px; }
+  .banner.error { display: block; background: var(--err-soft); color: var(--err); }
+  .banner.info { display: block; background: var(--brand-soft); color: #1e46c4; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--ink-3); margin: 8px 0; }
+  .legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 4px; }
+  @media (max-width: 860px) {
+    .year-grid { grid-template-columns: repeat(2,1fr); }
+    .month-grid { grid-template-columns: 1fr; }
+    .cal-day { min-height: 60px; padding: 4px; }
+    .cal-bar { font-size: 10px; padding: 3px 4px; }
+    .form-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="cal-shell">
+  <div class="cal-top">
+    <div><h1>运营日历</h1><div class="cal-sub">计划 · 实际 · 预测 · 竞品，统一关联到店铺与产品</div></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="/products">产品资料库</a><a class="btn btn-ghost btn-sm" href="/">控制台</a></div>
+  </div>
+  <div class="banner" id="banner"></div>
+  <div class="cal-toolbar">
+    <button class="btn btn-ghost btn-sm" id="prev">‹</button>
+    <button class="btn btn-ghost btn-sm" id="today">今天</button>
+    <button class="btn btn-ghost btn-sm" id="next">›</button>
+    <input type="date" id="jump" style="width:140px" />
+    <span class="cal-title" id="cal-title"></span>
+    <span class="grow"></span>
+    <div class="view-btns" id="views">
+      <button data-view="year">年</button><button data-view="month" class="active">月</button><button data-view="week">周</button><button data-view="day">日</button>
+    </div>
+    <button class="btn btn-sm" id="new-event">+ 运营活动</button>
+    <button class="btn btn-ghost btn-sm" id="new-plan">+ 价格计划</button>
+  </div>
+  <div class="filters">
+    <select id="f-store"><option value="">全部店铺</option></select>
+    <select id="f-tag"><option value="">全部标签</option></select>
+    <select id="f-type"><option value="">全部事件类型</option><option value="coupon">优惠券活动</option><option value="promotion">限时促销</option><option value="festival">节日活动</option><option value="new_product">新品推广</option><option value="clearance">清仓活动</option><option value="price_plan">价格计划</option><option value="operation_log">运营日志</option><option value="inventory_forecast">库存预测</option><option value="competitor_activity">竞品活动</option><option value="other">其他活动</option></select>
+    <select id="f-product" style="max-width:250px"><option value="">全部产品</option></select>
+    <label style="font-size:12px;color:var(--ink-3)"><input type="checkbox" id="f-competitor" checked /> 显示竞品动态</label>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div class="calendar" id="calendar"><div class="cal-dow"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div id="cal-body"><div style="padding:30px;text-align:center;color:#8a97ad">加载中…</div></div></div>
+</div>
+
+<div class="modal-mask" id="event-mask">
+  <div class="modal">
+    <header><h3 id="event-title">新增运营活动</h3><button class="btn btn-ghost btn-sm" data-close="event-mask">关闭</button></header>
+    <div class="body">
+      <div class="form-grid">
+        <div class="full"><label class="f">关联产品 *</label><select id="e-product"></select></div>
+        <div class="full"><label class="f">活动名称 *</label><input id="e-title" maxlength="120" /></div>
+        <div><label class="f">活动类型</label><select id="e-type"></select></div>
+        <div><label class="f">计划状态</label><select id="e-status"><option value="pending">待执行</option><option value="active">进行中</option><option value="done">已完成</option><option value="cancelled">已取消</option><option value="verify">待核实</option></select></div>
+        <div><label class="f">开始日期 *</label><input type="date" id="e-start" /></div>
+        <div><label class="f">结束日期 *</label><input type="date" id="e-end" /></div>
+        <div class="full"><label class="f">活动说明</label><textarea id="e-notes" rows="3"></textarea></div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn btn-ghost btn-sm" data-close="event-mask">取消</button><button class="btn btn-sm" id="save-event">保存</button></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="plan-mask">
+  <div class="modal">
+    <header><h3>新增价格计划</h3><button class="btn btn-ghost btn-sm" data-close="plan-mask">关闭</button></header>
+    <div class="body">
+      <div class="form-grid">
+        <div class="full"><label class="f">关联产品 *</label><select id="p-product"></select></div>
+        <div><label class="f">开始日期 *</label><input type="date" id="p-start" /></div>
+        <div><label class="f">结束日期 *</label><input type="date" id="p-end" /></div>
+        <div><label class="f">计划售价 *</label><input type="number" step="0.01" id="p-price" /></div>
+        <div><label class="f">币种</label><select id="p-currency"><option>USD</option><option>GBP</option><option>EUR</option><option>CAD</option><option>JPY</option></select></div>
+        <div><label class="f">价格类型</label><select id="p-type"><option value="listing">售价</option><option value="regular">常规价</option></select></div>
+        <div class="full"><label class="f">计划说明</label><textarea id="p-notes" rows="2"></textarea></div>
+      </div>
+      <div class="muted" style="margin-top:8px">价格计划只保存在 AI-1，不会修改亚马逊实际售价。</div>
+    </div>
+    <div class="foot"><button class="btn btn-ghost btn-sm" data-close="plan-mask">取消</button><button class="btn btn-sm" id="save-plan">保存</button></div>
+  </div>
+</div>
+
+<script src="/calendar.js"></script>
+</body>
+</html>

@@ -1,0 +1,331 @@
+/* 产品运营详情：档案、日历、日志、库存预测、竞品 */
+(function () {
+  "use strict";
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var csrf = null;
+  var productId = new URLSearchParams(location.search).get("id") || "";
+  var state = { detail: null, overview: null, period: 14, logEditing: null, tab: "profile", loaded: {} };
+
+  function api(path, options) {
+    var o = options || {};
+    var method = (o.method || "GET").toUpperCase();
+    var headers = Object.assign({ "content-type": "application/json" }, o.headers || {});
+    if (method !== "GET" && csrf) headers["x-csrf-token"] = csrf;
+    return fetch(path, { method: method, headers: headers, credentials: "same-origin", body: o.body ? JSON.stringify(o.body) : undefined })
+      .then(function (r) { if (r.status === 401) { location.href = "/login"; throw new Error("未登录"); } return r.json().then(function (d) { if (!r.ok || d.success === false) throw new Error(d.message || "请求失败"); return d; }); });
+  }
+  function banner(text, kind) {
+    var el = document.getElementById("banner");
+    el.className = "banner " + (kind || "info"); el.textContent = text;
+    if (kind !== "error") setTimeout(function () { el.className = "banner"; }, 3000);
+  }
+  function money(v, cur) { return v == null || v === "" ? "—" : (cur || "") + " " + Number(v).toFixed(2); }
+  function fmtDate(v) { return v ? String(v).slice(0, 10) : "—"; }
+
+  function storeName(id) {
+    var s = (state.overview && state.overview.stores || []).filter(function (x) { return x.store_id === id; })[0];
+    return s ? s.store_name : id;
+  }
+  function nodeName(t) { return { parent: "父 ASIN 分组", child: "子 ASIN", standalone: "独立产品", pending: "待识别关系" }[t] || t; }
+
+  function loadOverview() {
+    return api("/api/operations/overview").then(function (d) {
+      state.overview = d;
+      var sel = document.getElementById("log-type");
+      sel.innerHTML = (d.log_types || []).map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + "</option>"; }).join("");
+    });
+  }
+  function loadDetail() {
+    return api("/api/operations/product/" + encodeURIComponent(productId) + "?period=" + state.period).then(function (d) {
+      state.detail = d.detail;
+      renderHeader(); renderProfile();
+      document.getElementById("calendar-link").href = "/calendar?product_id=" + encodeURIComponent(productId);
+      document.getElementById("full-calendar").href = "/calendar?product_id=" + encodeURIComponent(productId);
+    }).catch(function (e) { banner(e.message, "error"); });
+  }
+
+  function renderHeader() {
+    var d = state.detail, p = d.product;
+    var nv = document.getElementById("name-view");
+    nv.textContent = p.display_name || "填写品名";
+    nv.style.color = p.display_name ? "" : "#9aa7bd";
+    document.getElementById("op-sub").innerHTML =
+      "<span>" + esc(storeName(p.store_id)) + "</span><span>" + esc(nodeName(p.node_type)) + "</span>" +
+      "<span>ASIN " + esc(p.asin || "—") + "</span><span>SKU " + esc(p.sku || "—") + "</span>" +
+      (d.parent ? "<span>父体：" + esc(d.parent.display_name || d.parent.asin || d.parent.sku || d.parent.id) + "</span>" : "");
+    document.title = (p.display_name || p.asin || p.sku || "产品") + " · 产品运营 · AI-1";
+  }
+
+  function metric(k, v, h) { return '<div class="card"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="h">' + esc(h || "") + "</div></div>"; }
+
+  function renderProfile() {
+    var d = state.detail, p = d.product, s = d.snapshot || {}, f = d.forecast || {};
+    var cards = "";
+    cards += metric("当前售价", s.latest_price != null ? money(s.latest_price, s.latest_currency) : "—", s.price_date ? "观察日 " + s.price_date : "领星 Listing 最近同步");
+    cards += metric("评分 / 评论", (s.rating != null ? Number(s.rating).toFixed(1) : "—") + " / " + (s.reviews != null ? s.reviews : "—"), "自身 Listing");
+    cards += metric("FBA 可售", String(s.available_qty != null ? s.available_qty : "—"), "不含预留、在途与不可售");
+    cards += metric("14 天日均销量", f.avg_daily_sales != null ? Number(f.avg_daily_sales).toFixed(1) : "—", f.period_days ? f.period_days + " 天口径" : "");
+    cards += metric("预计可售天数", f.days_left != null ? Number(f.days_left).toFixed(1) + " 天" : "无法预测", f.expected_date ? "预计耗尽 " + f.expected_date : (f.basis || "暂无数据"));
+    document.getElementById("metric-cards").innerHTML = cards;
+
+    document.getElementById("profile-kv").innerHTML =
+      '<div class="k">店铺</div><div>' + esc(storeName(p.store_id)) + "</div>" +
+      '<div class="k">节点类型</div><div>' + esc(nodeName(p.node_type)) + "</div>" +
+      '<div class="k">人工品名</div><div>' + esc(p.display_name || "未填写") + "</div>" +
+      '<div class="k">SKU</div><div class="mono">' + esc(p.sku || "—") + "</div>" +
+      '<div class="k">ASIN</div><div class="mono">' + esc(p.asin || "—") + "</div>" +
+      '<div class="k">FNSKU</div><div class="mono">' + esc(p.fnsku || "—") + "</div>" +
+      '<div class="k">父 ASIN</div><div class="mono">' + esc(p.parent_asin || "—") + "</div>" +
+      '<div class="k">最近同步</div><div>' + esc(fmtDate(s.observed_at)) + "</div>";
+
+    var tags = d.tags || [];
+    document.getElementById("profile-tags").innerHTML = tags.length
+      ? tags.map(function (t) { return '<span class="chip" style="background:' + esc(t.color) + '">' + esc(t.name) + "</span>"; }).join("")
+      : '<span class="muted">未设置标签，可在产品资料库中设置。</span>';
+
+    if ((d.children || []).length) {
+      document.getElementById("children-panel").style.display = "block";
+      document.getElementById("children-list").innerHTML = '<table class="op"><thead><tr><th>品名</th><th>SKU</th><th>ASIN</th><th>FNSKU</th><th></th></tr></thead><tbody>' +
+        d.children.map(function (c) {
+          return "<tr><td>" + esc(c.display_name || "未填写") + '</td><td class="mono">' + esc(c.sku || "") + '</td><td class="mono">' + esc(c.asin || "") + '</td><td class="mono">' + esc(c.fnsku || "") + '</td><td><a class="btn btn-ghost btn-sm" href="/product?id=' + encodeURIComponent(c.id) + '">运营</a></td></tr>';
+        }).join("") + "</tbody></table>";
+    }
+  }
+
+  function loadCalendar() {
+    var today = new Date();
+    var from = new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10);
+    var to = new Date(today.getTime() + 90 * 86400000).toISOString().slice(0, 10);
+    return api("/api/operations/calendar?product_id=" + encodeURIComponent(productId) + "&from=" + from + "&to=" + to).then(function (d) {
+      var box = document.getElementById("calendar-list");
+      if (!d.items.length) { box.innerHTML = '<div class="muted">暂无运营事件。可在完整日历中新增活动或价格计划。</div>'; return; }
+      box.innerHTML = d.items.map(function (i) {
+        var badge = { plan: "计划", actual: "实际", forecast: "预测", competitor: "竞品" }[i.data_nature] || i.data_nature;
+        return '<div class="list-row"><div><strong>' + esc(i.title) + '</strong><span class="badge ' + esc(i.data_nature) + '">' + esc(badge) + "</span><div class=\"muted\">" + esc(i.start) + (i.end !== i.start ? " → " + esc(i.end) : "") + " · " + esc(i.product_label || "") + "</div></div><div class=\"muted\">" + esc(i.kind) + "</div></div>";
+      }).join("");
+    });
+  }
+
+  function loadLogs() {
+    return api("/api/operations/logs?product_id=" + encodeURIComponent(productId)).then(function (d) {
+      var box = document.getElementById("log-list");
+      if (!d.items.length) { box.innerHTML = '<div class="muted">还没有运营日志。</div>'; return; }
+      box.innerHTML = '<table class="op"><thead><tr><th>时间</th><th>标题</th><th>类型</th><th>说明</th><th></th></tr></thead><tbody>' +
+        d.items.map(function (l) {
+          return "<tr><td>" + esc(String(l.op_at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(l.title) + '</td><td>' + esc(l.op_type) + '</td><td class="muted">' + esc(l.description || "") + '</td><td><button class="btn btn-ghost btn-sm" data-edit-log="' + esc(l.id) + '">编辑</button></td></tr>';
+        }).join("") + "</tbody></table>";
+    });
+  }
+
+  function openLogModal(log) {
+    state.logEditing = log ? log.id : null;
+    document.querySelector("#log-mask h3").textContent = log ? "编辑运营日志" : "新增运营日志";
+    document.getElementById("log-title").value = log ? log.title : "";
+    document.getElementById("log-type").value = log ? log.op_type : "other";
+    var dt = log ? String(log.op_at).slice(0, 16) : new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    document.getElementById("log-at").value = dt;
+    document.getElementById("log-desc").value = log ? log.description || "" : "";
+    document.getElementById("log-reason").value = log ? log.reason || "" : "";
+    document.getElementById("log-before").value = log ? log.before_state || "" : "";
+    document.getElementById("log-after").value = log ? log.after_state || "" : "";
+    document.getElementById("log-follow").value = log ? log.follow_up || "" : "";
+    document.getElementById("log-mask").classList.add("show");
+  }
+
+  function saveLog() {
+    var title = document.getElementById("log-title").value.trim();
+    if (!title) { banner("请填写操作标题", "error"); return; }
+    var at = document.getElementById("log-at").value;
+    var body = {
+      store_id: state.detail.product.store_id,
+      product_id: productId,
+      title: title,
+      op_type: document.getElementById("log-type").value,
+      op_at: at ? new Date(at).toISOString() : new Date().toISOString(),
+      description: document.getElementById("log-desc").value,
+      reason: document.getElementById("log-reason").value,
+      before_state: document.getElementById("log-before").value,
+      after_state: document.getElementById("log-after").value,
+      follow_up: document.getElementById("log-follow").value
+    };
+    var req = state.logEditing ? api("/api/operations/logs/" + state.logEditing, { method: "PATCH", body: body }) : api("/api/operations/logs", { method: "POST", body: body });
+    req.then(function () {
+      document.getElementById("log-mask").classList.remove("show");
+      banner("运营日志已保存", "info"); loadLogs();
+    }).catch(function (e) { banner(e.message, "error"); });
+  }
+
+  function loadInventory() {
+    return Promise.all([
+      api("/api/operations/inventory/" + encodeURIComponent(productId) + "?period=" + state.period),
+      api("/api/operations/inventory/" + encodeURIComponent(productId) + "/history?days=30")
+    ]).then(function (res) {
+      var f = res[0].forecast, rows = res[1].items || [];
+      var cards = "";
+      cards += metric("FBA 可售", String(f.available_qty), "当前可售数量");
+      cards += metric("日均销量", f.avg_daily_sales != null ? Number(f.avg_daily_sales).toFixed(2) : "—", f.period_days + " 天口径");
+      cards += metric("预计可售天数", f.days_left != null ? Number(f.days_left).toFixed(1) + " 天" : "无法预测", f.basis || "");
+      cards += metric("预计耗尽日期", f.expected_date || "—", "预测，不是已确认事实");
+      document.getElementById("inv-cards").innerHTML = cards;
+      document.getElementById("inv-note").textContent = f.scope === "children"
+        ? "父体为子体汇总视图：可售库存 = 各子体最新可售之和；日均销量 = 各子体日均之和。父体汇总不能代表每个子体都有库存，请查看下方子体明细。"
+        : "计算口径：可售库存 = FBA 可售；日均销量 = 所选完整周期销量 ÷ 周期天数；预计天数 = 可售库存 ÷ 日均销量。预留、在途、不可售不计入。";
+      var ci = (state.detail && state.detail.children_inventory) || [];
+      var cp = document.getElementById("inv-children-panel");
+      if (ci.length) {
+        cp.style.display = "";
+        document.getElementById("inv-children").innerHTML = ci.map(function (r) {
+          return "<tr><td>" + esc(r.display_name || r.asin || r.product_id) + '</td><td class="mono">' + esc(r.sku || "") + "</td><td>" + esc(r.available_qty) + "</td><td>" + esc(r.reserved_qty) + "</td><td>" + esc(r.inbound_qty) + "</td><td>" + esc(r.sales_14 == null ? "—" : r.sales_14) + "</td><td>" + esc(r.business_date) + "</td></tr>";
+        }).join("");
+      } else cp.style.display = "none";
+      renderInvChart(rows);
+      document.getElementById("inv-rows").innerHTML = rows.length ? rows.map(function (r) {
+        return "<tr><td>" + esc(r.business_date) + "</td><td>" + esc(r.available_qty) + "</td><td>" + esc(r.reserved_qty) + "</td><td>" + esc(r.inbound_qty) + "</td><td>" + esc(r.sales_7 == null ? "—" : r.sales_7) + "</td><td>" + esc(r.sales_14 == null ? "—" : r.sales_14) + "</td><td>" + esc(r.sales_30 == null ? "—" : r.sales_30) + "</td><td>" + esc(r.rating == null ? "—" : Number(r.rating).toFixed(1)) + "</td><td>" + esc(r.reviews == null ? "—" : r.reviews) + "</td></tr>";
+      }).join("") : '<tr><td colspan="7" class="muted">' + (state.detail && state.detail.product.node_type === "parent" ? "父体不单独保存库存快照，请查看上方子体明细。" : "暂无库存快照，先同步产品。") + "</td></tr>";
+    });
+  }
+
+  function renderInvChart(rows) {
+    var svg = document.getElementById("inv-chart");
+    var w = 600, h = 160, pad = 18;
+    if (!rows.length) { svg.innerHTML = '<text x="20" y="80" fill="#8a97ad" font-size="12">暂无数据</text>'; return; }
+    var max = Math.max.apply(null, rows.map(function (r) { return Number(r.available_qty) || 0; }).concat([1]));
+    var step = rows.length > 1 ? (w - pad * 2) / (rows.length - 1) : 0;
+    var pts = rows.map(function (r, i) { return (pad + i * step) + "," + (h - pad - (Number(r.available_qty) || 0) / max * (h - pad * 2)); }).join(" ");
+    var bars = rows.map(function (r, i) {
+      var x = pad + i * step - 3, bh = (Number(r.available_qty) || 0) / max * (h - pad * 2);
+      return '<rect x="' + x + '" y="' + (h - pad - bh) + '" width="6" height="' + bh + '" fill="#dbe6ff"></rect>';
+    }).join("");
+    svg.innerHTML = bars + '<polyline points="' + pts + '" fill="none" stroke="#2563eb" stroke-width="2"></polyline>';
+  }
+
+  function loadCompetitors() {
+    return api("/api/operations/competitors?product_id=" + encodeURIComponent(productId)).then(function (d) {
+      var box = document.getElementById("comp-list");
+      if (!d.items.length) { box.innerHTML = '<div class="panel"><div class="muted">尚未关联竞品。输入竞品 ASIN 添加。</div></div>'; return; }
+      box.innerHTML = d.items.map(function (c) {
+        return '<div class="comp-card"><div class="comp-head"><div><strong>' + esc(c.note_name || c.asin) + '</strong> <span class="mono">' + esc(c.asin) + '</span> <span class="badge">' + esc(c.marketplace) + '</span><div class="muted">最近观察：' + esc(c.last_observed_at ? String(c.last_observed_at).slice(0, 16).replace("T", " ") : "尚未采集") + "</div></div>" +
+          '<div style="text-align:right"><div><strong>' + (c.latest_price != null ? money(c.latest_price, c.latest_currency) : "价格待采集") + '</strong></div><div class="muted">评分 ' + (c.latest_rating != null ? Number(c.latest_rating).toFixed(1) : "—") + " · 评论 " + (c.latest_reviews != null ? c.latest_reviews : "—") + "</div></div></div>" +
+          '<div class="comp-actions"><button class="btn btn-sm" data-sync-comp="' + esc(c.id) + '">同步数据</button><button class="btn btn-ghost btn-sm" data-history-comp="' + esc(c.id) + '" data-comp-name="' + esc(c.note_name || c.asin) + '">历史趋势</button><button class="btn btn-ghost btn-sm" data-manual-comp="' + esc(c.id) + '">手工记录</button><button class="btn btn-ghost btn-sm" data-unlink="' + esc(c.link_id) + '">取消关联</button></div></div>';
+      }).join("");
+    });
+  }
+
+  function openHistory(id, name) {
+    document.getElementById("comp-history-title").textContent = "竞品历史 · " + (name || "");
+    document.getElementById("comp-history-body").innerHTML = '<div class="muted">加载中…</div>';
+    document.getElementById("comp-history-mask").classList.add("show");
+    api("/api/operations/competitors/" + encodeURIComponent(id) + "/history?days=90").then(function (d) {
+      var h = d.history, price = h.price || [], rating = h.rating || [], acts = h.activities || [];
+      var svg = "";
+      if (price.length) {
+        var max = Math.max.apply(null, price.map(function (p) { return Number(p.price) || 0; }).concat([1]));
+        var min = Math.min.apply(null, price.map(function (p) { return Number(p.price) || max; }));
+        var span = max - min || 1;
+        var pts = price.map(function (p, i) { var x = 20 + i * (560 / Math.max(1, price.length - 1)); var y = 130 - ((Number(p.price) - min) / span) * 100; return x + "," + y; }).join(" ");
+        svg = '<svg class="chart" viewBox="0 0 600 160"><polyline points="' + pts + '" fill="none" stroke="#be185d" stroke-width="2"></polyline></svg>';
+      }
+      var latestRating = rating.length ? rating[rating.length - 1] : null;
+      document.getElementById("comp-history-body").innerHTML =
+        "<h4>价格走势（最近 " + price.length + " 个有效观察）</h4>" + (svg || '<div class="muted">暂无价格历史</div>') +
+        '<h4 style="margin-top:14px">评分</h4>' + (latestRating ? '<div>最新 ' + Number(latestRating.rating || 0).toFixed(1) + " 分 · " + (latestRating.review_count == null ? "评论数未获取" : latestRating.review_count + " 条评论") + '</div><div class="muted">' + rating.length + " 个历史快照</div>" : '<div class="muted">暂无评分历史</div>') +
+        '<h4 style="margin-top:14px">活动记录</h4>' + (acts.length ? acts.map(function (a) { return '<div class="list-row"><span>' + esc(a.description || a.activity_type) + '</span><span class="muted">' + esc(a.confirmed_start || a.first_seen_at || "日期未知") + "</span></div>"; }).join("") : '<div class="muted">暂无活动记录（数据源待接入）</div>');
+    }).catch(function (e) { document.getElementById("comp-history-body").innerHTML = '<div class="banner error" style="display:block">' + esc(e.message) + "</div>"; });
+  }
+
+  function switchTab(tab) {
+    state.tab = tab;
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("active", b.getAttribute("data-tab") === tab); });
+    Array.prototype.forEach.call(document.querySelectorAll(".op-section"), function (s) { s.classList.toggle("show", s.id === "tab-" + tab); });
+    if (tab === "calendar") loadCalendar().catch(function (e) { banner(e.message, "error"); });
+    if (tab === "logs") loadLogs().catch(function (e) { banner(e.message, "error"); });
+    if (tab === "inventory") loadInventory().catch(function (e) { banner(e.message, "error"); });
+    if (tab === "competitors") loadCompetitors().catch(function (e) { banner(e.message, "error"); });
+  }
+
+  function initNameEdit() {
+    var view = document.getElementById("name-view"), wrap = document.getElementById("name-input-wrap"), input = document.getElementById("name-input");
+    view.addEventListener("click", function () {
+      input.value = state.detail.product.display_name || "";
+      view.style.display = "none"; wrap.style.display = "inline-block"; input.focus(); input.select();
+    });
+    function close() { wrap.style.display = "none"; view.style.display = "inline"; }
+    document.getElementById("name-cancel").addEventListener("click", close);
+    document.getElementById("name-save").addEventListener("click", function () {
+      api("/api/operations/product/" + encodeURIComponent(productId) + "/name", { method: "PATCH", body: { name: input.value.trim() } })
+        .then(function () { state.detail.product.display_name = input.value.trim() || null; renderHeader(); close(); banner("品名已保存", "info"); })
+        .catch(function (e) { banner(e.message, "error"); });
+    });
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") document.getElementById("name-save").click(); if (e.key === "Escape") close(); });
+  }
+
+  document.getElementById("tabs").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-tab]"); if (b) switchTab(b.getAttribute("data-tab"));
+  });
+  document.getElementById("add-log").addEventListener("click", function () { openLogModal(null); });
+  document.getElementById("save-log").addEventListener("click", saveLog);
+  Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function (b) {
+    b.addEventListener("click", function () { document.getElementById(b.getAttribute("data-close")).classList.remove("show"); });
+  });
+  document.getElementById("log-list").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-edit-log]"); if (!b) return;
+    api("/api/operations/logs?product_id=" + encodeURIComponent(productId)).then(function (d) {
+      var l = d.items.filter(function (x) { return x.id === b.getAttribute("data-edit-log"); })[0]; if (l) openLogModal(l);
+    });
+  });
+  document.getElementById("periods").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-period]"); if (!b) return;
+    state.period = Number(b.getAttribute("data-period"));
+    Array.prototype.forEach.call(document.querySelectorAll("#periods button"), function (x) { x.classList.toggle("active", x === b); });
+    loadInventory().catch(function (err) { banner(err.message, "error"); });
+    loadDetail().catch(function () {});
+  });
+  document.getElementById("add-comp").addEventListener("click", function () {
+    var asin = document.getElementById("comp-asin").value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{10}$/.test(asin)) { banner("请输入 10 位竞品 ASIN", "error"); return; }
+    api("/api/operations/competitors", { method: "POST", body: { asin: asin, note_name: document.getElementById("comp-name").value.trim(), marketplace: document.getElementById("comp-market").value.trim() || "US", note: document.getElementById("comp-note").value.trim(), product_id: productId, store_id: state.detail.product.store_id } })
+      .then(function () { document.getElementById("comp-asin").value = ""; document.getElementById("comp-name").value = ""; banner("竞品已添加", "info"); return loadCompetitors(); })
+      .catch(function (e) { banner(e.message, "error"); });
+  });
+  document.getElementById("comp-list").addEventListener("click", function (e) {
+    var sync = e.target.closest("[data-sync-comp]");
+    if (sync) { sync.disabled = true; sync.textContent = "同步中…"; api("/api/operations/competitors/" + sync.getAttribute("data-sync-comp") + "/sync", { method: "POST" }).then(function () { banner("竞品数据已同步", "info"); return loadCompetitors(); }).catch(function (err) { banner(err.message, "error"); sync.disabled = false; sync.textContent = "同步数据"; }); return; }
+    var hist = e.target.closest("[data-history-comp]");
+    if (hist) { openHistory(hist.getAttribute("data-history-comp"), hist.getAttribute("data-comp-name")); return; }
+    var manual = e.target.closest("[data-manual-comp]");
+    if (manual) {
+      state.manualComp = manual.getAttribute("data-manual-comp");
+      document.getElementById("cm-date").value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      ["cm-price","cm-rating","cm-reviews","cm-activity"].forEach(function (id) { document.getElementById(id).value = ""; });
+      document.getElementById("comp-manual-mask").classList.add("show");
+      return;
+    }
+    var un = e.target.closest("[data-unlink]");
+    if (un) { if (!confirm("取消该产品与竞品的关联？竞品档案不会删除。")) return; api("/api/operations/competitors/" + un.getAttribute("data-unlink") + "/unlink", { method: "POST", body: { link_id: un.getAttribute("data-unlink") } }).then(function () { banner("已取消关联", "info"); return loadCompetitors(); }).catch(function (err) { banner(err.message, "error"); }); }
+  });
+
+  document.getElementById("save-comp-manual").addEventListener("click", function () {
+    if (!state.manualComp) return;
+    var date = document.getElementById("cm-date").value;
+    var body = {
+      observed_at: date ? new Date(date + "T12:00:00Z").toISOString() : new Date().toISOString(),
+      currency: document.getElementById("cm-currency").value,
+      price: document.getElementById("cm-price").value === "" ? null : Number(document.getElementById("cm-price").value),
+      rating: document.getElementById("cm-rating").value === "" ? null : Number(document.getElementById("cm-rating").value),
+      reviews: document.getElementById("cm-reviews").value === "" ? null : Number(document.getElementById("cm-reviews").value),
+      activity_description: document.getElementById("cm-activity").value.trim() || undefined
+    };
+    if (body.price == null && body.rating == null && !body.activity_description) { banner("至少填写售价、评分或活动说明之一", "error"); return; }
+    api("/api/operations/competitors/" + state.manualComp + "/observations", { method: "POST", body: body }).then(function () {
+      document.getElementById("comp-manual-mask").classList.remove("show");
+      banner("竞品观察已保存", "info"); return loadCompetitors();
+    }).catch(function (e) { banner(e.message, "error"); });
+  });
+
+  fetch("/api/session", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (d) { csrf = d.csrf_token || null; })
+    .catch(function () { location.href = "/login"; })
+    .then(function () { return loadOverview(); })
+    .then(function () { return loadDetail(); })
+    .then(function () { initNameEdit(); })
+    .catch(function (e) { banner(e.message, "error"); });
+})();

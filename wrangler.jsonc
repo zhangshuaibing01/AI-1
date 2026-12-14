@@ -3,7 +3,9 @@
   "name": "ai-1",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": false,
   "preview_urls": false,
   "observability": {
@@ -33,5 +35,10 @@
   "vars": {
     "APP_VERSION": "0.1.0",
     "APP_ENV": "production"
+  },
+  "triggers": {
+    "crons": [
+      "15 1 * * *"
+    ]
   }
 }

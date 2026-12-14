@@ -4,6 +4,7 @@
  */
 import { sha256Hex } from "./crypto";
 import { callUpstream } from "./gateway";
+import { captureListingMetrics } from "./operations";
 import type { Env } from "./types";
 
 export const INTEGRATION_KEY = "lingxing-mcp";
@@ -36,6 +37,7 @@ export interface ProductRow {
   asin: string | null;
   sku: string | null;
   fnsku: string | null;
+  display_name: string | null;
   parent_id: string | null;
   upstream_id: string | null;
   is_active: number;
@@ -56,6 +58,7 @@ export interface ListingRow {
   fnsku?: string;
   product_id?: number | string;
   status_text?: string;
+  [key: string]: unknown;
 }
 
 /* --------------------------- 基础工具 --------------------------- */
@@ -225,6 +228,13 @@ async function upsertListing(env: Env, storeId: string, row: ListingRow, ts: str
     )
     .bind(id, INTEGRATION_KEY, storeId, key, nodeType, parentAsin, asin, sku, fnsku, parentId, upstreamId, ts, ts)
     .run();
+
+  // 真实 Listing 记录指标；采集失败不影响产品档案同步。
+  try {
+    await captureListingMetrics(env, storeId, id, row as unknown as Parameters<typeof captureListingMetrics>[3], ts);
+  } catch {
+    // 指标采集失败不影响产品档案同步
+  }
 }
 
 export async function startSync(env: Env, storeId: string): Promise<string> {
@@ -355,10 +365,10 @@ export async function listTopProducts(
   const q = (opts.q || "").trim();
   if (q) {
     where.push(
-      "(c.sku LIKE ? OR c.asin LIKE ? OR c.fnsku LIKE ? OR EXISTS (SELECT 1 FROM product_catalog k WHERE k.parent_id = c.id AND k.is_active = 1 AND (k.sku LIKE ? OR k.asin LIKE ? OR k.fnsku LIKE ?)))"
+      "(c.display_name LIKE ? OR c.sku LIKE ? OR c.asin LIKE ? OR c.fnsku LIKE ? OR EXISTS (SELECT 1 FROM product_catalog k WHERE k.parent_id = c.id AND k.is_active = 1 AND (k.display_name LIKE ? OR k.sku LIKE ? OR k.asin LIKE ? OR k.fnsku LIKE ?)))"
     );
     const like = `%${q}%`;
-    binds.push(like, like, like, like, like, like);
+    binds.push(like, like, like, like, like, like, like, like);
   }
   if (opts.tagId) {
     where.push("EXISTS (SELECT 1 FROM product_tag_assignments a WHERE a.product_id = c.id AND a.tag_id = ?)");

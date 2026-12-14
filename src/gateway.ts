@@ -14,6 +14,7 @@ import * as aiDb from "./ai-db";
 import { decryptSecret, sha256Hex } from "./crypto";
 import * as db from "./db";
 import { parseSsePayloads } from "./mcp";
+import { callInternalTool, getInternalTool, internalToolsFor } from "./operations-mcp";
 import type { Env } from "./types";
 
 const SERVER_NAME = "AI-1 Business Center";
@@ -391,20 +392,20 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
         (permits(r.kind, perm) || (r.upstream_name === "action" && (perm.canRead || perm.canWrite)))
     );
     const offset = decodeCursor(typeof params.cursor === "string" ? params.cursor : null);
-    const page = allowed.slice(offset, offset + PAGE_SIZE);
-    const next = offset + PAGE_SIZE < allowed.length ? encodeCursor(offset + PAGE_SIZE) : undefined;
-    return jsonResponse(
-      rpcResult(id, {
-        tools: page.map((r) => ({
-          name: r.exposed_name,
-          description: `${r.description || ""}${r.kind === "mixed" ? "（写入类：需要 Write 权限）" : ""}`.trim(),
-          inputSchema: r.input_schema
-            ? safeJson(r.input_schema)
-            : { type: "object", additionalProperties: true }
-        })),
-        ...(next ? { nextCursor: next } : {})
-      })
-    );
+    const upstreamTools = allowed.map((r) => ({
+      name: r.exposed_name,
+      description: `${r.description || ""}${r.kind === "mixed" ? "（写入类：需要 Write 权限）" : ""}`.trim(),
+      inputSchema: r.input_schema ? safeJson(r.input_schema) : { type: "object", additionalProperties: true }
+    }));
+    const internalTools = internalToolsFor(perm.canRead, perm.canWrite).map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema
+    }));
+    const allTools = [...upstreamTools, ...internalTools];
+    const page = allTools.slice(offset, offset + PAGE_SIZE);
+    const next = offset + PAGE_SIZE < allTools.length ? encodeCursor(offset + PAGE_SIZE) : undefined;
+    return jsonResponse(rpcResult(id, { tools: page, ...(next ? { nextCursor: next } : {}) }));
   }
 
   /* 工具调用 */
@@ -424,6 +425,32 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
       latency_ms: null as number | null,
       ip_hash: ip
     };
+
+    const internal = getInternalTool(toolName);
+    if (internal) {
+      if (!permits(internal.kind, perm)) {
+        await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "denied", params_digest: paramsDigest, result_digest: null, error_code: "PERMISSION_DENIED" });
+        return jsonResponse(rpcError(id, -32003, `权限不足：该工具需要 ${internal.kind === "read" ? "Read（读取）" : "Write（写入）"} 权限`, { tool: toolName, required: internal.kind }));
+      }
+      const limited = await aiDb.consumeRateLimit(env.DB, `ai:min:${account.id}`, 60, 60);
+      if (!limited.allowed) {
+        await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "rate_limited", params_digest: paramsDigest, result_digest: null, error_code: "ACCOUNT_RATE_LIMITED" });
+        return jsonResponse(rpcError(id, -32004, "当前账号调用频率超过限制（60 次/分钟），请稍后重试"));
+      }
+      try {
+        const data = await callInternalTool(env, toolName, args);
+        const latency = Date.now() - started;
+        await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "success", params_digest: paramsDigest, result_digest: await digest(JSON.stringify(data ?? null)), latency_ms: latency, error_code: null });
+        await aiDb.updateAiAccount(env.DB, account.id, { last_used_at: new Date().toISOString(), status: "data_verified" });
+        await aiDb.touchAiToken(env.DB, token.id);
+        return jsonResponse(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(data) }] }));
+      } catch (e) {
+        const latency = Date.now() - started;
+        const message = e instanceof Error ? e.message : "INTERNAL_TOOL_FAILED";
+        await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "error", params_digest: paramsDigest, result_digest: null, latency_ms: latency, error_code: message.slice(0, 60) });
+        return jsonResponse(rpcError(id, -32008, `AI-1 内部工具执行失败：${message}`));
+      }
+    }
 
     const row = await aiDb.getToolByExposedName(env.DB, toolName);
     if (!row || row.available !== 1 || row.behavior_verified !== 1) {

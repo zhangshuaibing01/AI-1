@@ -102,11 +102,12 @@
     var open = !!state.expanded[item.id];
     var arrow = expandable ? '<button class="expander" data-toggle="' + esc(item.id) + '">' + (open ? "▾" : "▸") + "</button>" : "";
     var html = '<tr class="' + (isChild ? "child-row" : "") + '" data-id="' + esc(item.id) + '">' +
+      '<td data-label="品名"><span class="name-view' + (item.display_name ? '' : ' empty') + '" data-edit-name="' + esc(item.id) + '">' + esc(item.display_name || '填写品名') + '</span></td>' +
       '<td class="mono" data-label="SKU">' + (isChild ? '<span style="display:inline-block;width:12px"></span>' : arrow) + esc(item.sku || "") + "</td>" +
       '<td class="mono" data-label="ASIN">' + esc(item.asin || "") + kindBadge(item) + "</td>" +
       '<td class="mono" data-label="FNSKU">' + esc(item.fnsku || "") + "</td>" +
       '<td data-label="标签">' + tagChips(item.tags, item.id) + "</td>" +
-      '<td data-label="子体">' + (item.node_type === "parent" ? item.child_count : "") + "</td>" +
+      '<td data-label="子体数">' + (item.node_type === "parent" ? item.child_count : "") + '<a class="op-link" href="/product?id=' + encodeURIComponent(item.id) + '">运营</a></td>' +
       "</tr>";
     if (expandable && open && state.children[item.id]) {
       html += state.children[item.id].map(function (c) { return rowHtml(c, true); }).join("");
@@ -116,9 +117,9 @@
 
   function renderRows() {
     var box = document.getElementById("rows");
-    if (!state.storeId) { box.innerHTML = '<tr><td colspan="5" class="pc-empty">请选择左侧店铺</td></tr>'; return; }
+    if (!state.storeId) { box.innerHTML = '<tr><td colspan="6" class="pc-empty">请选择左侧店铺</td></tr>'; return; }
     if (!state.items.length) {
-      box.innerHTML = '<tr><td colspan="5" class="pc-empty">' +
+      box.innerHTML = '<tr><td colspan="6" class="pc-empty">' +
         (state.q || state.tagId ? "没有匹配的产品" : "该店铺还没有产品数据，点击「同步当前店铺」") + "</td></tr>";
       return;
     }
@@ -355,6 +356,58 @@
         .then(function () { renderTagManage(); return loadProducts(true); })
         .catch(function (e) { banner(e.message, "error"); });
     }
+  });
+
+  function startNameEdit(span) {
+    var id = span.getAttribute("data-edit-name");
+    var current = span.classList.contains("empty") ? "" : span.textContent;
+    var wrap = document.createElement("span");
+    wrap.style.display = "inline-flex";
+    wrap.style.alignItems = "center";
+    wrap.style.gap = "4px";
+    var input = document.createElement("input");
+    input.className = "name-input";
+    input.maxLength = 120;
+    input.value = current;
+    var save = document.createElement("button");
+    save.textContent = "保存";
+    var cancel = document.createElement("button");
+    cancel.textContent = "取消";
+    var actions = document.createElement("span");
+    actions.className = "name-actions";
+    actions.appendChild(save); actions.appendChild(cancel);
+    wrap.appendChild(input); wrap.appendChild(actions);
+    span.style.display = "none";
+    span.parentNode.appendChild(wrap);
+    input.focus(); input.select();
+    function done(ok) {
+      var value = input.value.trim();
+      if (!ok) { wrap.remove(); span.style.display = ""; return; }
+      api("/api/operations/product/" + id + "/name", { method: "PATCH", body: { name: value } })
+        .then(function () {
+          span.textContent = value || "填写品名";
+          span.className = "name-view" + (value ? "" : " empty");
+          state.items.forEach(function (it) { if (it.id === id) it.display_name = value || null; });
+          Object.keys(state.children).forEach(function (pid) {
+            (state.children[pid] || []).forEach(function (it) { if (it.id === id) it.display_name = value || null; });
+          });
+          banner("品名已保存", "info");
+          wrap.remove(); span.style.display = "";
+        })
+        .catch(function (e) { banner(e.message, "error"); input.focus(); });
+    }
+    save.addEventListener("click", function (e) { e.stopPropagation(); done(true); });
+    cancel.addEventListener("click", function (e) { e.stopPropagation(); done(false); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); done(true); }
+      if (e.key === "Escape") { e.preventDefault(); done(false); }
+    });
+    input.addEventListener("click", function (e) { e.stopPropagation(); });
+  }
+
+  document.getElementById("rows").addEventListener("click", function (ev) {
+    var name = ev.target.closest("[data-edit-name]");
+    if (name) { startNameEdit(name); }
   });
 
   var timer = null;
