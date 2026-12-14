@@ -10,9 +10,9 @@
 
 | 项 | 值 |
 | --- | --- |
-| GitHub 功能提交 | `PENDING_COMMIT` |
-| GitHub Actions CI | `PENDING_CI` |
-| Cloudflare Worker | `ai-1`，版本 `d106a537-b034-41eb-8605-4eb241d17c74` |
+| GitHub 功能提交 | `7b4fc92920c0d705ad187b7503baa81f736b8adb` |
+| GitHub Actions CI | <https://github.com/zhangshuaibing01/AI-1/actions/runs/49333479786>（提交 `d506039d1b58ed37c0486b6abdb2d4d6a71500cf`，成功） |
+| Cloudflare Worker | `ai-1`，版本 `a8f97b55-2837-4d49-817c-94f1b6e56b4b` |
 | 生产页面 | `https://ai-1.sorilo-uk.com/products`（未登录 302 到 `/login`） |
 | 生产接口 | `/api/products/*`（未登录 401） |
 | 数据库迁移 | `0006_product_catalog.sql`（本地 / test / 生产均已应用） |
