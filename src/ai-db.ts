@@ -298,3 +298,59 @@ export async function consumeRateLimit(
     return { allowed: true, count: 0 };
   }
 }
+
+/* ------------------------- 业务工具目录（惰性分类缓存） ------------------------- */
+
+export interface ToolCatalogRow {
+  id: string;
+  integration_key: string;
+  tool_id: string;
+  display_name: string | null;
+  description: string | null;
+  tool_type: string;
+  last_seen_at: string;
+}
+
+export async function getCatalogTool(
+  db: D1Database,
+  integrationKey: string,
+  toolId: string
+): Promise<ToolCatalogRow | null> {
+  return await db
+    .prepare("SELECT * FROM mcp_tool_catalog WHERE integration_key = ? AND tool_id = ?")
+    .bind(integrationKey, toolId)
+    .first<ToolCatalogRow>();
+}
+
+export async function upsertCatalogTool(
+  db: D1Database,
+  input: {
+    integrationKey: string;
+    toolId: string;
+    displayName?: string | null;
+    description?: string | null;
+    toolType: "read" | "write";
+  }
+): Promise<void> {
+  const ts = now();
+  await db
+    .prepare(
+      `INSERT INTO mcp_tool_catalog (id, integration_key, tool_id, display_name, description, tool_type, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (integration_key, tool_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         description = excluded.description,
+         tool_type = excluded.tool_type,
+         last_seen_at = excluded.last_seen_at`
+    )
+    .bind(
+      uid("cat"),
+      input.integrationKey,
+      input.toolId,
+      input.displayName ?? null,
+      input.description ?? null,
+      input.toolType,
+      ts
+    )
+    .run();
+}

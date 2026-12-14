@@ -225,6 +225,52 @@ async function callUpstream(
   }
 }
 
+
+/* ---------------------- 业务工具真实类型解析（惰性缓存） ---------------------- */
+
+/**
+ * 通过上游 search 读取目标工具的 toolType，并缓存到 mcp_tool_catalog。
+ * 只读取工具元信息，不执行任何业务操作；无法确认时返回 null（不开放）。
+ */
+async function resolveActionKind(env: Env, integrationKey: string, toolId: string): Promise<"read" | "write" | null> {
+  const cached = await aiDb.getCatalogTool(env.DB, integrationKey, toolId);
+  if (cached) {
+    if (cached.tool_type === "read" || cached.tool_type === "write") return cached.tool_type;
+    return null;
+  }
+  const res = await callUpstream(env, integrationKey, "search", { toolId });
+  if (!res.ok || !res.result) return null;
+  let text = "";
+  const content = (res.result as { content?: unknown }).content;
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      const t = (item as { text?: unknown }).text;
+      if (typeof t === "string") text += t;
+    }
+  }
+  if (!text) return null;
+  let parsed: { data?: { toolId?: string; toolType?: string; displayName?: string; description?: string } } | null = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const toolType = parsed?.data?.toolType;
+  if (toolType === "read" || toolType === "write") {
+    await aiDb.upsertCatalogTool(env.DB, {
+      integrationKey,
+      toolId,
+      displayName: parsed?.data?.displayName ?? null,
+      description: parsed?.data?.description ?? null,
+      toolType
+    });
+    return toolType;
+  }
+  // 记为 unknown，避免对同一未知工具反复请求上游
+  await aiDb.upsertCatalogTool(env.DB, { integrationKey, toolId, toolType: "unknown" as never });
+  return null;
+}
+
 /* --------------------------- 账号鉴权 --------------------------- */
 
 interface AuthContext {
@@ -336,7 +382,14 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
   /* 工具列表 */
   if (methodName === "tools/list") {
     const rows = await aiDb.listToolRegistry(env.DB);
-    const allowed = rows.filter((r) => r.available === 1 && r.behavior_verified === 1 && permits(r.kind, perm));
+    // action 是领星唯一的数据执行入口：只要具备 Read 或 Write 任一项就应可见，
+    // 具体某次调用能否执行由 tools/call 时按目标工具真实类型判定。
+    const allowed = rows.filter(
+      (r) =>
+        r.available === 1 &&
+        r.behavior_verified === 1 &&
+        (permits(r.kind, perm) || (r.upstream_name === "action" && (perm.canRead || perm.canWrite)))
+    );
     const offset = decodeCursor(typeof params.cursor === "string" ? params.cursor : null);
     const page = allowed.slice(offset, offset + PAGE_SIZE);
     const next = offset + PAGE_SIZE < allowed.length ? encodeCursor(offset + PAGE_SIZE) : undefined;
@@ -377,15 +430,35 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
       await aiDb.insertCallLog(env.DB, { ...logBase, status: "rejected", params_digest: paramsDigest, result_digest: null, error_code: "TOOL_NOT_AVAILABLE" });
       return jsonResponse(rpcError(id, -32602, `工具不可用：${toolName || "(空)"}`));
     }
-    logBase.kind = row.kind;
+    // 领星只暴露 help/search/action 四个网关工具，真实业务读写都经 action 转发。
+    // 因此 action 的权限必须按目标业务工具的真实类型判定，而不是一律要求 Write。
+    let effectiveKind: string = row.kind;
+    let targetToolId = "";
+    if (row.upstream_name === "action") {
+      targetToolId = typeof args.toolId === "string" ? args.toolId.trim() : "";
+      if (!targetToolId) {
+        await aiDb.insertCallLog(env.DB, { ...logBase, kind: "unknown", status: "rejected", params_digest: paramsDigest, result_digest: null, error_code: "ACTION_TOOL_ID_MISSING" });
+        return jsonResponse(rpcError(id, -32602, "lingxing_action 必须提供 toolId（先用 lingxing_search 获取）"));
+      }
+      const resolved = await resolveActionKind(env, row.integration_key, targetToolId);
+      if (!resolved) {
+        await aiDb.insertCallLog(env.DB, { ...logBase, kind: "unknown", status: "rejected", params_digest: paramsDigest, result_digest: null, error_code: "ACTION_TOOL_UNKNOWN" });
+        return jsonResponse(
+          rpcError(id, -32602, `无法确认工具 ${targetToolId} 的读写类型，暂不开放；请先用 lingxing_search 核对 toolId`)
+        );
+      }
+      effectiveKind = resolved;
+    }
+    logBase.kind = effectiveKind;
 
-    if (!permits(row.kind, perm)) {
-      const need = row.kind === "read" ? "Read（读取）" : "Write（写入）";
+    if (!permits(effectiveKind, perm)) {
+      const need = effectiveKind === "read" ? "Read（读取）" : "Write（写入）";
       await aiDb.insertCallLog(env.DB, { ...logBase, status: "denied", params_digest: paramsDigest, result_digest: null, error_code: "PERMISSION_DENIED" });
       return jsonResponse(
         rpcError(id, -32003, `权限不足：该工具需要 ${need} 权限，请在 AI-1 后台为当前账号开启`, {
           tool: toolName,
-          required: row.kind
+          target: targetToolId || undefined,
+          required: effectiveKind
         })
       );
     }
