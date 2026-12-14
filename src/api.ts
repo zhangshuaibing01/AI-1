@@ -12,8 +12,12 @@ import {
   APP_VERSION,
   CREDENTIAL_KEY_VERSION,
   DEFAULT_ALLOWED_HOSTS,
+  LINGXING_MCP_HEADER,
+  LINGXING_MCP_URL,
   LOG_DEFAULT_LIMIT,
   LOG_MAX_LIMIT,
+  MCP_MAX_PER_MINUTE,
+  MCP_TIMEOUT_MS,
   PASSWORD_MIN_LENGTH,
   PBKDF2_ITERATIONS,
   SESSION_MAX_LIFETIME_HOURS,
@@ -21,6 +25,7 @@ import {
   STATUS_LABELS
 } from "./config";
 import { redact, validateServiceUrl } from "./security";
+import { handshake, listTools as mcpListTools, type McpTool } from "./mcp";
 import { handleSetupInit, handleSetupStatus } from "./setup";
 import type { CredentialRow, Env, IntegrationRow } from "./types";
 
@@ -47,7 +52,10 @@ function publicCredential(c: CredentialRow) {
     created_at: c.created_at,
     activated_at: c.activated_at,
     retired_at: c.retired_at,
-    last_verified_at: c.last_verified_at
+    last_verified_at: c.last_verified_at,
+    header_name: c.header_name ?? null,
+    account_note: c.account_note ?? null,
+    base_url: c.base_url ?? null
   };
 }
 
@@ -65,6 +73,7 @@ function publicIntegration(
     base_url: i.base_url,
     auth_type: i.auth_type,
     adapter: i.adapter,
+    is_mcp: i.adapter === "mcp",
     adapter_label: meta.label,
     adapter_note: meta.note,
     business_level: meta.businessLevel,
@@ -135,9 +144,10 @@ export async function runIntegrationCheck(
   }
 
   const result = await runCheck(adapter, {
-    baseUrl: integration.base_url,
+    baseUrl: credential?.base_url || integration.base_url,
     secret,
-    timeoutMs: 8000
+    headerName: credential?.header_name || LINGXING_MCP_HEADER,
+    timeoutMs: adapter === "mcp" ? MCP_TIMEOUT_MS : 8000
   });
 
   const checkId = await db.insertCheck(env.DB, integration.id, credential ? credential.id : null, {
@@ -178,6 +188,99 @@ async function decryptText(env: Env, credential: CredentialRow): Promise<string>
     { ciphertext: credential.ciphertext, nonce: credential.nonce, keyVersion: credential.key_version },
     env.CREDENTIAL_MASTER_KEY as string
   );
+}
+
+
+/* ---------------------- 领星 MCP 状态与工具 ---------------------- */
+
+function parseTools(json: string | null | undefined): McpTool[] {
+  if (!json) return [];
+  try {
+    const arr = JSON.parse(json) as McpTool[];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function serializeTools(tools: McpTool[] | null, max: number): string | null {
+  if (!tools) return null;
+  return JSON.stringify(tools.slice(0, max));
+}
+
+async function buildMcpState(
+  env: Env,
+  integration: IntegrationRow,
+  creds: CredentialRow[],
+  active: CredentialRow | null
+) {
+  const profile = active ? await db.getMcpProfile(env.DB, active.id) : null;
+  const tools = parseTools(profile?.tools_json);
+  return {
+    base_url: active?.base_url || integration.base_url || LINGXING_MCP_URL,
+    header_name: active?.header_name || LINGXING_MCP_HEADER,
+    mask: active?.mask || null,
+    account_label: active?.label || null,
+    account_note: active?.account_note || null,
+    protocol_version: profile?.protocol_version || null,
+    server_name: profile?.server_name || null,
+    server_version: profile?.server_version || null,
+    tools_count: profile?.tools_count ?? tools.length,
+    tools: tools.map((t) => ({ name: t.name, description: t.description || "" })),
+    business_tools_count: profile?.business_tools_count ?? null,
+    has_more: Boolean(profile?.next_cursor),
+    connected_at: profile?.connected_at || null,
+    status: integration.status,
+    status_label: STATUS_LABELS[integration.status] ?? integration.status,
+    last_checked_at: integration.last_checked_at,
+    last_error: integration.last_error,
+    defaults: { url: LINGXING_MCP_URL, header_name: LINGXING_MCP_HEADER },
+    accounts: creds.map((c) => ({
+      id: c.id,
+      label: c.label,
+      mask: c.mask || "••••••",
+      account_note: c.account_note || null,
+      header_name: c.header_name || LINGXING_MCP_HEADER,
+      base_url: c.base_url || integration.base_url,
+      status: c.status,
+      is_active: c.status === "active",
+      last_verified_at: c.last_verified_at,
+      created_at: c.created_at
+    }))
+  };
+}
+
+/** 把 MCP 失败结果写回状态（不破坏其他账号的有效连接） */
+async function applyMcpFailure(
+  env: Env,
+  integration: IntegrationRow,
+  credential: CredentialRow,
+  result: { status: string; code: string; message: string; httpStatus: number | null; latencyMs: number },
+  fallbackStatus?: string | null
+) {
+  await db.insertCheck(env.DB, integration.id, credential.id, result as never);
+  if (credential.status !== "active") {
+    await db.updateCredentialStatus(env.DB, credential.id, "failed", false);
+  }
+  const hasOtherActive = await db.getActiveCredential(env.DB, integration.id);
+  if (credential.status === "active" || !hasOtherActive) {
+    await db.setIntegrationStatus(env.DB, integration.key, result.status, redact(result.message, 240), db.nowIso());
+  } else {
+    // 已有其他有效连接：只记录最近一次失败原因，状态回落到切换前的值
+    await db.setIntegrationStatus(
+      env.DB,
+      integration.key,
+      fallbackStatus || "connected",
+      redact(result.message, 240),
+      db.nowIso()
+    );
+  }
+  await db.writeAudit(env.DB, {
+    category: "check",
+    action: "mcp_connect_failed",
+    target: integration.key,
+    detail: { code: result.code, status: result.status, credential_id: credential.id }
+  });
 }
 
 /* ----------------------------- 路由分发 ----------------------------- */
@@ -315,12 +418,17 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   if (detailMatch && method === "GET") {
     const loaded = await loadIntegrationDetail(env, detailMatch[1]);
     if (!loaded) return fail(404, "NOT_FOUND", "对接模块不存在");
+    const mcpState =
+      loaded.integration.adapter === "mcp"
+        ? await buildMcpState(env, loaded.integration, loaded.creds, loaded.active)
+        : null;
     return ok({
       integration: publicIntegration(loaded.integration, {
         credentialCount: loaded.creds.length,
         activeCredential: loaded.active
       }),
-      credentials: loaded.creds.map(publicCredential)
+      credentials: loaded.creds.map(publicCredential),
+      mcp: mcpState
     });
   }
 
@@ -628,6 +736,306 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
             credentialCount: after.creds.length,
             activeCredential: after.active
           })
+        : null
+    });
+  }
+
+
+  /* ---------------- 领星 MCP（真实协议对接） ---------------- */
+
+  const mcpMatch = path.match(/^\/api\/integrations\/([a-z0-9-]+)\/mcp\/(connect|recheck|tools|disable|enable)$/);
+  if (mcpMatch) {
+    const key = mcpMatch[1];
+    const action = mcpMatch[2];
+    const integration = await db.getIntegration(env.DB, key);
+    if (!integration) return fail(404, "NOT_FOUND", "对接模块不存在");
+    if (integration.adapter !== "mcp") return fail(409, "NOT_MCP", "该模块不是 MCP 类型");
+
+    /* 停用连接 */
+    if (action === "disable" && method === "POST") {
+      await db.updateIntegration(env.DB, key, { enabled: 0 });
+      await db.setIntegrationStatus(env.DB, key, "disabled", integration.last_error, db.nowIso());
+      await db.writeAudit(env.DB, { category: "config", action: "mcp_disable", target: key, detail: {} });
+      const after = await loadIntegrationDetail(env, key);
+      return ok({
+        mcp: after ? await buildMcpState(env, after.integration, after.creds, after.active) : null,
+        integration: after
+          ? publicIntegration(after.integration, { credentialCount: after.creds.length, activeCredential: after.active })
+          : null
+      });
+    }
+
+    /* 重新启用 */
+    if (action === "enable" && method === "POST") {
+      await db.updateIntegration(env.DB, key, { enabled: 1 });
+      await db.setIntegrationStatus(env.DB, key, "pending_verify", null, db.nowIso());
+      await db.writeAudit(env.DB, { category: "config", action: "mcp_enable", target: key, detail: {} });
+      const after = await loadIntegrationDetail(env, key);
+      return ok({
+        mcp: after ? await buildMcpState(env, after.integration, after.creds, after.active) : null,
+        integration: after
+          ? publicIntegration(after.integration, { credentialCount: after.creds.length, activeCredential: after.active })
+          : null
+      });
+    }
+
+    /* 查看工具（真实 tools/list，支持 cursor 分页） */
+    if (action === "tools" && method === "GET") {
+      if (!env.CREDENTIAL_MASTER_KEY) return fail(503, "NOT_READY", "凭证加密主密钥未配置");
+      const loaded = await loadIntegrationDetail(env, key);
+      if (!loaded) return fail(404, "NOT_FOUND", "对接模块不存在");
+      const wantId = url.searchParams.get("credential_id");
+      const target = wantId
+        ? loaded.creds.find((c) => c.id === wantId) ?? null
+        : loaded.active;
+      if (!target) return fail(409, "NO_CREDENTIAL", "尚未配置任何凭证");
+
+      const rl = await db.consumeRateLimit(env.DB, `mcp:min:${integration.id}`, MCP_MAX_PER_MINUTE, 60);
+      if (!rl.allowed) return fail(429, "RATE_LIMITED", "请求过于频繁，请稍后再试");
+
+      let secret = "";
+      try {
+        secret = await decryptText(env, target);
+      } catch {
+        return fail(409, "DECRYPT_FAILED", "凭证解密失败，请重新录入密钥");
+      }
+
+      const cursor = url.searchParams.get("cursor");
+      const res = await mcpListTools(
+        {
+          url: target.base_url || integration.base_url || LINGXING_MCP_URL,
+          headerName: target.header_name || LINGXING_MCP_HEADER,
+          headerValue: secret,
+          timeoutMs: MCP_TIMEOUT_MS
+        },
+        cursor
+      );
+      if (!res.ok) {
+        return fail(502, res.error?.code || "MCP_TOOLS_FAILED", res.error?.message || "工具列表获取失败", {
+          hint: res.error?.hint || null
+        });
+      }
+      return ok({ tools: res.tools, next_cursor: res.nextCursor, source: "tools/list", latency_ms: res.latencyMs });
+    }
+
+    const isConnect = action === "connect" && method === "POST";
+    const isRecheck = action === "recheck" && method === "POST";
+    if (!isConnect && !isRecheck) {
+      return fail(405, "METHOD_NOT_ALLOWED", "请求方法不支持");
+    }
+
+    if (!env.CREDENTIAL_MASTER_KEY) return fail(503, "NOT_READY", "凭证加密主密钥未配置（基础设施故障，请单独处理）");
+
+    const rawBody = await readJson<Record<string, unknown>>(request);
+    const str = (v: unknown): string => (typeof v === "string" ? v : "");
+    const body = {
+      base_url: str(rawBody?.base_url),
+      header_name: str(rawBody?.header_name),
+      secret: str(rawBody?.secret),
+      credential_id: str(rawBody?.credential_id),
+      account_label: str(rawBody?.account_label),
+      account_note: str(rawBody?.account_note)
+    };
+
+    /* 1) 地址校验 */
+    const targetUrl = (body.base_url || integration.base_url || LINGXING_MCP_URL).trim();
+    const urlVerdict = validateServiceUrl(targetUrl, DEFAULT_ALLOWED_HOSTS);
+    if (!urlVerdict.ok) return fail(400, "INVALID_URL", urlVerdict.reason || "服务地址不被允许");
+
+    /* 2) 请求头名称校验（领星专用：必须为 X-Mcp-Key） */
+    const rawHeader = (body.header_name || LINGXING_MCP_HEADER).trim();
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(rawHeader)) {
+      return fail(400, "INVALID_HEADER_NAME", "请求头名称只能包含字母、数字与连字符，长度 1-64");
+    }
+    if (rawHeader.toLowerCase() !== LINGXING_MCP_HEADER.toLowerCase()) {
+      return fail(400, "HEADER_MISMATCH", "领星 MCP 官方仅支持请求头 X-Mcp-Key，请使用该名称");
+    }
+    const headerName = LINGXING_MCP_HEADER;
+
+    /* 3) 选择或新建候选凭证 */
+    const loaded = await loadIntegrationDetail(env, key);
+    if (!loaded) return fail(404, "NOT_FOUND", "对接模块不存在");
+
+    let candidate: CredentialRow | null = null;
+    let createdNew = false;
+
+    const bodySecret = body.secret.trim();
+    const bodyCredId = body.credential_id.trim();
+
+    if (bodySecret) {
+      if (bodySecret.length < 8 || bodySecret.length > 4096) {
+        return fail(400, "INVALID_SECRET", "密钥长度需在 8-4096 字符之间");
+      }
+      const encrypted = await encryptSecret(bodySecret, env.CREDENTIAL_MASTER_KEY, CREDENTIAL_KEY_VERSION);
+      const id = crypto.randomUUID();
+      const label = (body.account_label.trim() || "领星账号").slice(0, 60);
+      const note = body.account_note.trim().slice(0, 120);
+      await db.insertCredential(env.DB, {
+        id,
+        integrationId: integration.id,
+        label,
+        ciphertext: encrypted.ciphertext,
+        nonce: encrypted.nonce,
+        keyVersion: encrypted.keyVersion,
+        status: "pending",
+        mask: makeMask(bodySecret),
+        headerName,
+        accountNote: note || null,
+        baseUrl: targetUrl
+      });
+      await db.writeAudit(env.DB, {
+        category: "config",
+        action: "mcp_credential_create",
+        target: key,
+        detail: { credential_id: id, label, header_name: headerName, base_url: targetUrl }
+      });
+      candidate = await db.getCredential(env.DB, id);
+      createdNew = true;
+    } else if (bodyCredId) {
+      const found = loaded.creds.find((c) => c.id === bodyCredId) ?? null;
+      if (!found) return fail(404, "NOT_FOUND", "指定的凭证不存在");
+      candidate = found;
+    } else {
+      candidate = loaded.active ?? loaded.creds[0] ?? null;
+    }
+
+    if (!candidate) return fail(400, "NO_SECRET", "请填写领星 MCP 密钥后再连接");
+
+    /* 4) 共享限流（D1，跨实例） */
+    const rl = await db.consumeRateLimit(env.DB, `mcp:min:${integration.id}`, MCP_MAX_PER_MINUTE, 60);
+    if (!rl.allowed) {
+      return fail(429, "RATE_LIMITED", "请求过于频繁，请稍后再试", { retry_after_seconds: 60 - (Math.floor(Date.now() / 1000) % 60) });
+    }
+    const burst = await db.consumeRateLimit(env.DB, `mcp:sec:${integration.id}`, 1, 1);
+    if (!burst.allowed && createdNew) {
+      // 同一秒内的并发保护：稍后重试一次
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+
+    /* 5) 解密候选凭证 */
+    let secret = "";
+    try {
+      secret = await decryptText(env, candidate);
+    } catch {
+      await db.updateCredentialStatus(env.DB, candidate.id, "failed", false);
+      return fail(409, "DECRYPT_FAILED", "凭证解密失败，请重新录入密钥");
+    }
+
+    /* 6) 真实 MCP 握手 */
+    const prevStatus = integration.status;
+    await db.setIntegrationStatus(env.DB, key, "checking", integration.last_error, null);
+    const hs = await handshake(
+      { url: targetUrl, headerName, headerValue: secret, timeoutMs: MCP_TIMEOUT_MS },
+      { minIntervalMs: 1100 }
+    );
+
+    if (!hs.ok) {
+      const err = hs.error;
+      const failedResult = {
+        ok: false,
+        status: (err?.code === "AUTH_FAILED"
+          ? "credential_invalid"
+          : err?.code === "FORBIDDEN"
+            ? "forbidden"
+            : err?.code === "NOT_FOUND"
+              ? "not_found"
+              : err?.code === "RATE_LIMITED"
+                ? "rate_limited"
+                : err?.code === "NETWORK_ERROR"
+                  ? "timeout"
+                  : err?.code?.startsWith("PROTOCOL") || err?.code === "AUTH_PROBE_UNSUPPORTED"
+                    ? "protocol_mismatch"
+                    : "error") as "credential_invalid",
+        httpStatus: err?.httpStatus ?? null,
+        latencyMs: hs.latencyMs,
+        code: err?.code || "MCP_FAILED",
+        message: (err?.message || "连接失败") + (err?.hint ? "；" + err.hint : "")
+      };
+      await applyMcpFailure(env, integration, candidate, failedResult, prevStatus);
+      const after = await loadIntegrationDetail(env, key);
+      return fail(400, failedResult.code, failedResult.message, {
+        hint: err?.hint || null,
+        stages: hs.stages,
+        credential_id: candidate.id,
+        integration: after
+          ? publicIntegration(after.integration, {
+              credentialCount: after.creds.length,
+              activeCredential: after.active
+            })
+          : null,
+        mcp: after ? await buildMcpState(env, after.integration, after.creds, after.active) : null
+      });
+    }
+
+    /* 7) 成功：写档案 + 原子切换 */
+    const now = db.nowIso();
+    await db.upsertMcpProfile(env.DB, {
+      credential_id: candidate.id,
+      integration_id: integration.id,
+      base_url: targetUrl,
+      header_name: headerName,
+      protocol_version: hs.protocolVersion,
+      server_name: hs.serverName,
+      server_version: hs.serverVersion,
+      tools_json: serializeTools(hs.tools, 50),
+      tools_count: hs.tools.length,
+      next_cursor: hs.nextCursor,
+      business_tools_json: serializeTools(hs.businessTools, 300),
+      business_tools_count: hs.businessToolCount,
+      connected_at: now,
+      updated_at: now
+    });
+
+    try {
+      await db.activateCredential(env.DB, integration.id, candidate.id);
+    } catch {
+      return fail(500, "ACTIVATE_FAILED", "切换失败，原配置保持不变");
+    }
+    await db.updateCredentialStatus(env.DB, candidate.id, "active", true);
+    await db.updateIntegration(env.DB, key, { base_url: targetUrl, enabled: 1 });
+
+    const finalStatus = hs.tools.length === 0 ? "connected_no_tools" : "connected";
+    await db.setIntegrationStatus(env.DB, key, finalStatus, null, now);
+    await db.insertCheck(env.DB, integration.id, candidate.id, {
+      ok: true,
+      status: finalStatus,
+      httpStatus: 200,
+      latencyMs: hs.latencyMs,
+      code: "MCP_OK",
+      message: `协议 ${hs.protocolVersion} 握手成功；MCP 工具 ${hs.tools.length} 个${
+        hs.businessToolCount !== null ? `，业务工具 ${hs.businessToolCount} 个` : ""
+      }`
+    });
+    await db.writeAudit(env.DB, {
+      category: "config",
+      action: "mcp_connect_success",
+      target: key,
+      detail: {
+        credential_id: candidate.id,
+        protocol: hs.protocolVersion,
+        server: hs.serverName,
+        tools: hs.tools.length,
+        business_tools: hs.businessToolCount,
+        base_url: targetUrl
+      }
+    });
+
+    const after = await loadIntegrationDetail(env, key);
+    return ok({
+      result: {
+        ok: true,
+        status: finalStatus,
+        protocol_version: hs.protocolVersion,
+        server_name: hs.serverName,
+        server_version: hs.serverVersion,
+        tools_count: hs.tools.length,
+        business_tools_count: hs.businessToolCount,
+        has_more: Boolean(hs.nextCursor),
+        stages: hs.stages
+      },
+      mcp: after ? await buildMcpState(env, after.integration, after.creds, after.active) : null,
+      integration: after
+        ? publicIntegration(after.integration, { credentialCount: after.creds.length, activeCredential: after.active })
         : null
     });
   }

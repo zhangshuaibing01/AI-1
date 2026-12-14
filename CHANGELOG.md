@@ -2,6 +2,25 @@
 
 遵循 Keep a Changelog 格式，版本号为项目版本。
 
+## [0.2.0] - 2026-12-14
+
+### 新增
+
+- 领星 MCP 真实连接能力：`src/mcp.ts`（Streamable HTTP / JSON-RPC / SSE / 会话 / 四步握手 / 中文错误归一化）。
+- 后台三字段「保存并连接」、多账号凭证、「查看工具」、停用启用与阶段进度诊断。
+- D1 表 `integration_mcp_profiles`、`request_limits`；凭证表新增 `header_name / account_note / base_url`。
+- 跨实例共享限流（60 次/分、1 次/秒）。
+
+### 变更
+
+- 「领先 MCP」正名为「领星 MCP」，模块 key 无损迁移为 `lingxing-mcp`（ID `int-leading-mcp` 保留）。
+- 对接模块新增 `mcp` 适配器；白名单新增 `openmcp.lingxing.com`。
+- 永久规范：AI-1 为统一软件对接管理中心，Cloudflare 仅运行环境。
+
+### 修复
+
+- 修复 MCP 连接失败后界面不刷新、状态停留在「检测中」的问题；失败时保留候选凭证并回落原状态。
+
 ## [0.1.0] - 2026-12-14
 
 ### 新增

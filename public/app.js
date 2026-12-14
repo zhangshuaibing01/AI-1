@@ -75,8 +75,15 @@
       p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
   }
 
+  var STATUS_FALLBACK = {
+    unconfigured: "未配置", pending_verify: "待验证", unadapted: "待适配", checking: "检测中",
+    connected: "已连接", connected_no_tools: "已连接但无可用工具", credential_invalid: "认证失败",
+    forbidden: "权限不足", not_found: "地址错误", protocol_mismatch: "协议不兼容",
+    rate_limited: "服务限流", timeout: "连接超时", error: "连接异常", disabled: "已停用"
+  };
+
   function badge(status) {
-    var label = state.statusLabels[status] || status;
+    var label = state.statusLabels[status] || STATUS_FALLBACK[status] || status;
     return '<span class="badge ' + esc(status) + '">' + esc(label) + "</span>";
   }
 
@@ -267,6 +274,10 @@
     api("/api/integrations/" + encodeURIComponent(key)).then(function (data) {
       var i = data.integration;
       var creds = data.credentials || [];
+      if (i.is_mcp) {
+        renderMcpDetail(i, data.mcp || {});
+        return;
+      }
 
       var html = '<div class="section-title"><h3>' + esc(i.name) + " " + badge(i.status) +
         '</h3><a class="btn btn-ghost btn-sm" href="#/integrations">返回列表</a></div>';
@@ -599,6 +610,310 @@
     document.getElementById("sidebar").classList.remove("open");
     document.getElementById("bg-mask").classList.remove("show");
   });
+
+
+  /* ---------------------- 领星 MCP 专用面板 ---------------------- */
+
+  function mcpStateMeta(status) {
+    var map = {
+      unconfigured: "尚未配置密钥",
+      checking: "正在握手",
+      connected: "握手成功，可正常调用",
+      connected_no_tools: "握手成功，但服务端未返回工具",
+      credential_invalid: "密钥无效或已失效",
+      forbidden: "账号权限不足或无 MCP 开通",
+      not_found: "服务地址不正确",
+      protocol_mismatch: "协议不兼容",
+      rate_limited: "请求过于频繁",
+      timeout: "连接超时",
+      error: "连接异常",
+      disabled: "已停用"
+    };
+    return map[status] || status;
+  }
+
+  function mcpKv(label, value) {
+    return '<div class="mcp-kv"><span class="mcp-k">' + esc(label) + '</span><span class="mcp-v">' + (value || "—") + "</span></div>";
+  }
+
+  function renderMcpDetail(i, mcp) {
+    state.currentKey = i.key;
+    var html = '<div class="section-title"><h3>' + esc(i.name) + " " + badge(i.status) +
+      '</h3><a class="btn btn-ghost btn-sm" href="#/integrations">返回列表</a></div>';
+
+    html += '<div class="card" style="margin-bottom:14px">';
+    html += '<div class="mcp-head"><div><div class="mcp-title">' + esc(mcpStateMeta(mcp.status)) + '</div>' +
+      '<div class="note">' + esc(i.adapter_note || "") + "</div></div>" +
+      '<div class="mcp-time">最近连接：' + fmtTime(mcp.connected_at || mcp.last_checked_at) + "</div></div>";
+    html += '<div class="mcp-grid">';
+    html += mcpKv("服务地址", mcp.base_url ? '<span class="mono">' + esc(mcp.base_url) + "</span>" : "—");
+    html += mcpKv("请求头名称", '<span class="mono">' + esc(mcp.header_name || "X-Mcp-Key") + "</span>");
+    var firstAccount = (mcp.accounts && mcp.accounts[0]) || null;
+    var maskHtml = mcp.mask
+      ? '<span class="mono">' + esc(mcp.mask) + "</span>"
+      : firstAccount
+        ? '<span class="mono">' + esc(firstAccount.mask) + '</span><span class="note">（待验证）</span>'
+        : "未配置";
+    html += mcpKv("密钥掩码", maskHtml);
+    html += mcpKv("当前生效账号", esc(mcp.account_label || "—") + (mcp.account_note ? '<span class="note">（' + esc(mcp.account_note) + "）</span>" : ""));
+    html += mcpKv("协议版本", esc(mcp.protocol_version || "—"));
+    html += mcpKv("服务端", esc((mcp.server_name || "—") + (mcp.server_version ? " " + mcp.server_version : "")));
+    html += mcpKv("MCP 工具数量", mcp.tools_count === null || mcp.tools_count === undefined ? "—" : String(mcp.tools_count));
+    html += mcpKv("业务工具数量", mcp.business_tools_count === null || mcp.business_tools_count === undefined ? "未返回" : String(mcp.business_tools_count));
+    html += mcpKv("是否还有更多工具", mcp.has_more ? "是（可继续分页拉取）" : "否");
+    html += "</div>";
+    if (mcp.last_error) html += '<div class="hint" style="color:#b02a2a">最近失败原因：' + esc(mcp.last_error) + "</div>";
+    html += '<div id="mcp-result"></div>';
+    html += "</div>";
+
+    html += '<div class="card" style="margin-bottom:14px"><h3>连接配置</h3>';
+    html += '<form id="mcp-form">';
+    html += '<div class="field"><label>MCP 服务器地址（URL）</label><input id="mcp-url" type="text" value="' +
+      esc(mcp.base_url || (mcp.defaults && mcp.defaults.url) || "") + '" placeholder="https://openmcp.lingxing.com/mcp-servers/lingxing-mcp" /></div>';
+    html += '<div class="row"><div class="field"><label>请求头名称（Name）</label><input id="mcp-header" type="text" value="' +
+      esc(mcp.header_name || "X-Mcp-Key") + '" /></div>';
+    html += '<div class="field"><label>账号备注（可选）</label><input id="mcp-note" type="text" maxlength="60" value="" placeholder="例如：主账号 / 美国站" /></div></div>';
+    html += '<div class="field"><label>密钥（Value）</label><div class="secret-wrap">' +
+      '<input id="mcp-secret" type="password" autocomplete="new-password" placeholder="' +
+      (mcp.mask ? "已保存 " + esc(mcp.mask) + "，留空表示沿用当前密钥" : "粘贴领星 MCP 密钥") + '" />' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="mcp-toggle">显示</button></div>' +
+      '<div class="hint">密钥仅在服务端加密保存（AES-256-GCM），保存后只显示掩码，无法再次获取明文。</div></div>';
+    html += '<div class="row" style="margin-top:8px">' +
+      '<button class="btn" type="submit">保存并连接</button>' +
+      '<button class="btn btn-ghost" type="button" id="mcp-recheck">重新检测</button>' +
+      '<button class="btn btn-ghost" type="button" id="mcp-change">更换密钥</button>' +
+      '<button class="btn btn-ghost" type="button" id="mcp-tools">查看工具</button>' +
+      (i.enabled
+        ? '<button class="btn btn-ghost" type="button" id="mcp-disable">停用连接</button>'
+        : '<button class="btn btn-ghost" type="button" id="mcp-enable">启用连接</button>') +
+      "</div></form></div>";
+
+    var accounts = mcp.accounts || [];
+    html += '<div class="section-title"><h3>账号与凭证</h3><span class="note">共 ' + accounts.length + " 个账号，切换无需改动云端配置</span></div>";
+    html += '<div class="card" style="padding:6px 14px">';
+    if (!accounts.length) {
+      html += '<div class="empty">尚未保存任何账号。填写上方三项信息后点击「保存并连接」，系统会自动完成协议握手与工具发现。</div>';
+    } else {
+      html += "<table><thead><tr><th>账号</th><th>请求头</th><th>密钥掩码</th><th>状态</th><th>最近验证</th><th>操作</th></tr></thead><tbody>";
+      accounts.forEach(function (a) {
+        html += "<tr><td>" + esc(a.label || "—") + (a.account_note ? '<div class="note">' + esc(a.account_note) + "</div>" : "") +
+          '</td><td class="mono">' + esc(a.header_name || "X-Mcp-Key") + '</td><td class="mono">' + esc(a.mask) +
+          "</td><td>" + credStatusBadge(a.status) + "</td><td>" + fmtTime(a.last_verified_at) + "</td><td>";
+        if (!a.is_active) {
+          html += '<button class="btn btn-ghost btn-sm" data-mcp-switch="' + a.id + '">测试并切换</button>';
+        } else {
+          html += '<span class="note">当前生效</span>';
+        }
+        html += "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</div>";
+
+    view.innerHTML = html;
+    bindMcpDetail(i, mcp);
+  }
+
+  function mcpShowResult(kind, title, message, hint, stages) {
+    var box = document.getElementById("mcp-result");
+    if (!box) return;
+    var html = '<div class="mcp-alert ' + kind + '"><div class="mcp-alert-title">' + esc(title) + "</div>";
+    if (message) html += '<div class="mcp-alert-msg">' + esc(message) + "</div>";
+    if (hint) html += '<div class="mcp-alert-hint">建议：' + esc(hint) + "</div>";
+    if (stages && stages.length) {
+      html += '<ul class="mcp-stages">';
+      stages.forEach(function (st) {
+        html += "<li>" + (st.ok ? "✓" : "✕") + " " + esc(st.stage) + (st.detail ? " · " + esc(st.detail) : "") + "</li>";
+      });
+      html += "</ul>";
+    }
+    html += "</div>";
+    box.innerHTML = html;
+  }
+
+  function bindMcpDetail(i, mcp) {
+    var form = document.getElementById("mcp-form");
+    var secretInput = document.getElementById("mcp-secret");
+
+    document.getElementById("mcp-toggle").addEventListener("click", function (event) {
+      var btn = event.currentTarget;
+      if (secretInput.type === "password") {
+        secretInput.type = "text";
+        btn.textContent = "隐藏";
+      } else {
+        secretInput.type = "password";
+        btn.textContent = "显示";
+      }
+    });
+
+    function submitConnect(btn) {
+      var payload = {
+        base_url: document.getElementById("mcp-url").value.trim(),
+        header_name: document.getElementById("mcp-header").value.trim(),
+        account_note: document.getElementById("mcp-note").value.trim()
+      };
+      if (secretInput.value.trim()) payload.secret = secretInput.value.trim();
+      if (!payload.secret && !(mcp.accounts && mcp.accounts.length)) {
+        toast("请填写领星 MCP 密钥", true);
+        return;
+      }
+      var label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "连接中…";
+      mcpShowResult("pending", "正在执行 MCP 握手", "步骤：initialize → notifications/initialized → tools/list → 鉴权探针，约需 4-6 秒。");
+      api("/api/integrations/" + encodeURIComponent(i.key) + "/mcp/connect", { method: "POST", body: payload })
+        .then(function (data) {
+          var r = data.result || {};
+          toast("已连接：" + (data.integration ? data.integration.status_label : "成功"));
+          renderMcpDetail(data.integration, data.mcp);
+          mcpShowResult("ok", "连接成功",
+            "协议 " + (r.protocol_version || "—") + "；MCP 工具 " + (r.tools_count || 0) + " 个" +
+            (r.business_tools_count === null || r.business_tools_count === undefined ? "" : "；业务工具 " + r.business_tools_count + " 个"),
+            null, r.stages);
+        })
+        .catch(function (err) {
+          var p = err.payload || {};
+          if (p.integration && p.mcp) {
+            renderMcpDetail(p.integration, p.mcp);
+          }
+          mcpShowResult("fail", "连接失败", p.message || err.message, p.hint, p.stages);
+          var again = document.getElementById("mcp-form");
+          if (again) {
+            var submitBtn = again.querySelector('button[type="submit"]');
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = label; }
+          }
+        });
+    }
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      submitConnect(event.submitter || form.querySelector('button[type="submit"]'));
+    });
+
+    document.getElementById("mcp-recheck").addEventListener("click", function (event) {
+      var btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "检测中…";
+      mcpShowResult("pending", "正在重新检测", "使用当前生效凭证重新握手。");
+      api("/api/integrations/" + encodeURIComponent(i.key) + "/mcp/recheck", { method: "POST", body: {} })
+        .then(function (data) {
+          var r = data.result || {};
+          renderMcpDetail(data.integration, data.mcp);
+          mcpShowResult("ok", "检测通过", "协议 " + (r.protocol_version || "—") + "；工具 " + (r.tools_count || 0) + " 个", null, r.stages);
+        })
+        .catch(function (err) {
+          var p = err.payload || {};
+          if (p.integration && p.mcp) {
+            renderMcpDetail(p.integration, p.mcp);
+          }
+          mcpShowResult("fail", "检测未通过", p.message || err.message, p.hint, p.stages);
+          var again = document.getElementById("mcp-recheck");
+          if (again) { again.disabled = false; again.textContent = "重新检测"; }
+        });
+    });
+
+    document.getElementById("mcp-change").addEventListener("click", function () {
+      secretInput.value = "";
+      secretInput.type = "password";
+      document.getElementById("mcp-toggle").textContent = "显示";
+      secretInput.focus();
+      toast("请输入新密钥后点击「保存并连接」，旧连接在新密钥验证通过前不受影响");
+    });
+
+    document.getElementById("mcp-tools").addEventListener("click", function () {
+      openMcpTools(i.key, null, []);
+    });
+
+    var disableBtn = document.getElementById("mcp-disable");
+    if (disableBtn) {
+      disableBtn.addEventListener("click", function () {
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/mcp/disable", { method: "POST" })
+          .then(function (data) {
+            toast("已停用连接");
+            renderMcpDetail(data.integration, data.mcp);
+          })
+          .catch(function (err) { toast(err.message, true); });
+      });
+    }
+    var enableBtn = document.getElementById("mcp-enable");
+    if (enableBtn) {
+      enableBtn.addEventListener("click", function () {
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/mcp/enable", { method: "POST" })
+          .then(function (data) {
+            toast("已启用，请点击重新检测确认连接");
+            renderMcpDetail(data.integration, data.mcp);
+          })
+          .catch(function (err) { toast(err.message, true); });
+      });
+    }
+
+    Array.prototype.forEach.call(view.querySelectorAll("[data-mcp-switch]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-mcp-switch");
+        btn.disabled = true;
+        btn.textContent = "测试中…";
+        mcpShowResult("pending", "正在验证该账号", "验证通过后才会切换为生效账号，失败不影响当前连接。");
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/mcp/connect", {
+          method: "POST",
+          body: { credential_id: id, base_url: document.getElementById("mcp-url").value.trim() || mcp.base_url }
+        })
+          .then(function (data) {
+            var r = data.result || {};
+            mcpShowResult("ok", "已切换到该账号", "协议 " + (r.protocol_version || "—") + "；工具 " + (r.tools_count || 0) + " 个", null, r.stages);
+            setTimeout(function () { renderMcpDetail(data.integration, data.mcp); }, 900);
+          })
+          .catch(function (err) {
+            var p = err.payload || {};
+            mcpShowResult("fail", "切换失败，原连接保持不变", p.message || err.message, p.hint, p.stages);
+            btn.disabled = false;
+            btn.textContent = "测试并切换";
+          });
+      });
+    });
+  }
+
+  function openMcpTools(key, cursor, acc) {
+    var body = '<div class="hint">数据来自真实 tools/list 调用，不含预设内容。</div>' +
+      '<div id="mcp-tools-list"><div class="empty">加载中…</div></div>' +
+      '<div style="margin-top:10px"><button class="btn btn-ghost btn-sm" type="button" id="mcp-tools-more" style="display:none">加载更多</button></div>';
+    openModal("MCP 工具列表", body, '<button class="btn btn-ghost" type="button" id="modal-cancel">关闭</button>');
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+
+    function load(nextCursor) {
+      var url = "/api/integrations/" + encodeURIComponent(key) + "/mcp/tools" + (nextCursor ? "?cursor=" + encodeURIComponent(nextCursor) : "");
+      api(url).then(function (data) {
+        var list = data.tools || [];
+        acc = acc.concat(list);
+        var html = "";
+        if (!acc.length) {
+          html = '<div class="empty">服务端未返回工具</div>';
+        } else {
+          html += '<div class="tools-list">';
+          acc.forEach(function (t) {
+            html += '<div class="tool-item"><div class="tool-name mono">' + esc(t.name) + "</div>" +
+              '<div class="tool-desc">' + esc(t.description || "无描述") + "</div></div>";
+          });
+          html += "</div>";
+        }
+        document.getElementById("mcp-tools-list").innerHTML = html;
+        var more = document.getElementById("mcp-tools-more");
+        if (data.next_cursor) {
+          more.style.display = "inline-block";
+          more.onclick = function () {
+            more.disabled = true;
+            load(data.next_cursor);
+            more.disabled = false;
+          };
+        } else {
+          more.style.display = "none";
+        }
+      }).catch(function (err) {
+        var p = err.payload || {};
+        document.getElementById("mcp-tools-list").innerHTML = '<div class="empty">加载失败：' + esc(p.message || err.message) + "</div>";
+      });
+    }
+    load(cursor);
+  }
 
   api("/api/session").then(function (data) {
     state.csrf = data.csrf_token;

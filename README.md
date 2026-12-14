@@ -5,7 +5,7 @@
 - GitHub 仓库：<https://github.com/zhangshuaibing01/AI-1>
 - 线上管理后台：<https://ai-1.sorilo-uk.com/>
 - 当前版本：`0.1.0`
-- 当前阶段：P01-001 基础建设（登录 + 后台框架 + 对接中心 + 密钥管理）
+- 当前阶段：P02-001 领星 MCP 网页自主对接（后台三字段一键连接）
 - 系统语言：简体中文
 
 ## 纯云端架构声明
@@ -17,6 +17,18 @@
 - **GitHub Actions**：云端构建、测试与安全检查。
 
 用户电脑与手机仅为浏览器访问终端。项目不依赖任何个人设备常驻运行，关闭电脑后系统照常工作。详见 [纯云端政策](00_PROJECT/11_CLOUD_ONLY_POLICY.md)。
+
+## 软件对接管理原则（永久规范）
+
+**AI-1 是统一的软件对接管理中心。** 已开发适配器的软件，其账号、接口地址、请求头、密钥、启用状态与连接测试必须能够通过 AI-1 后台直接管理：
+
+- Cloudflare 只是底层运行环境，不是用户日常配置软件接口的入口。
+- GitHub 只是代码与项目资产中心。
+- 用户日常新增、替换、测试、切换、停用第三方凭证，**不得**依赖 Cloudflare 控制台、GitHub 代码修改、命令行或重新部署 Worker。
+- 网关类凭证（如领星 MCP Key）在服务端用 `CREDENTIAL_MASTER_KEY` 加密后存入 D1，运行时在内存中解密，前端只显示掩码。
+- 该原则适用于领星 MCP、SIF、AI 模型以及后续所有第三方软件。
+
+详见 [需求](00_PROJECT/02_REQUIREMENTS.md)、[架构](00_PROJECT/03_ARCHITECTURE.md)、[对接登记](00_PROJECT/08_INTEGRATION_REGISTRY.md)。
 
 ## 一级目录
 

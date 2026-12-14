@@ -2,20 +2,23 @@
  * 软件对接适配器
  *
  * 设计原则：
- *  - 只有拿到真实接口规范并完成业务级校验，状态才可能是「已连接」。
- *  - 没有接口规范的模块一律 unsupported，界面显示「待完善」，不得用通用 HTTP 200 冒充对接成功。
+ *  - 只有完成真实业务级校验，状态才可能是「已连接」；HTTP 200 不算成功。
+ *  - MCP 适配器必须完成 initialize → initialized → tools/list → 鉴权探针四步。
  *  - 所有外部请求禁止自动跟随重定向，防止凭证被带到第三方地址。
  */
 
-import { DEFAULT_ALLOWED_HOSTS } from "./config";
+import { DEFAULT_ALLOWED_HOSTS, LINGXING_MCP_HEADER, LINGXING_MCP_URL } from "./config";
+import { handshake } from "./mcp";
 import { redact, sanitizeUrl, validateServiceUrl } from "./security";
 import type { CheckResult } from "./types";
 
-export type AdapterId = "github" | "cloudflare" | "generic" | "unsupported";
+export type AdapterId = "github" | "cloudflare" | "generic" | "mcp" | "unsupported";
 
 export interface AdapterContext {
   baseUrl: string | null;
   secret: string;
+  /** 自定义认证请求头名称（MCP 必填） */
+  headerName?: string | null;
   timeoutMs?: number;
 }
 
@@ -29,6 +32,12 @@ export interface AdapterMeta {
 }
 
 export const ADAPTERS: Record<AdapterId, AdapterMeta> = {
+  mcp: {
+    id: "mcp",
+    businessLevel: true,
+    label: "MCP · Streamable HTTP",
+    note: "执行 MCP 协议握手、工具发现与鉴权探针；三步全部通过才判定为已连接。"
+  },
   github: {
     id: "github",
     businessLevel: true,
@@ -94,10 +103,32 @@ function parseCfVerify(text: string): boolean {
   }
 }
 
+/** 把 MCP 错误码映射为界面状态 */
+function mcpErrorStatus(code: string): CheckResult["status"] {
+  switch (code) {
+    case "AUTH_FAILED":
+      return "credential_invalid";
+    case "FORBIDDEN":
+      return "forbidden";
+    case "NOT_FOUND":
+      return "not_found";
+    case "RATE_LIMITED":
+      return "rate_limited";
+    case "NETWORK_ERROR":
+      return "timeout";
+    case "PROTOCOL_MISMATCH":
+    case "PROTOCOL_ERROR":
+    case "AUTH_PROBE_UNSUPPORTED":
+    case "METHOD_NOT_ALLOWED":
+    case "UNSUPPORTED_MEDIA":
+      return "protocol_mismatch";
+    default:
+      return "error";
+  }
+}
+
 /**
  * 执行连接检测
- * @param adapter 适配器 ID
- * @param ctx 参数
  */
 export async function runCheck(adapter: AdapterId, ctx: AdapterContext): Promise<CheckResult> {
   const timeoutMs = ctx.timeoutMs ?? 8000;
@@ -110,6 +141,55 @@ export async function runCheck(adapter: AdapterId, ctx: AdapterContext): Promise
       latencyMs: 0,
       code: "ADAPTER_UNSUPPORTED",
       message: "未取得接口规范，暂不提供检测"
+    };
+  }
+
+  if (adapter === "mcp") {
+    if (!ctx.secret) {
+      return { ok: false, status: "error", httpStatus: null, latencyMs: 0, code: "NO_SECRET", message: "未录入 MCP 密钥" };
+    }
+    const targetUrl = (ctx.baseUrl || LINGXING_MCP_URL).trim();
+    const verdict = validateServiceUrl(targetUrl, DEFAULT_ALLOWED_HOSTS);
+    if (!verdict.ok) {
+      return {
+        ok: false,
+        status: "not_found",
+        httpStatus: null,
+        latencyMs: 0,
+        code: "URL_REJECTED",
+        message: verdict.reason ?? "服务地址不被允许"
+      };
+    }
+    const headerName = (ctx.headerName || LINGXING_MCP_HEADER).trim();
+    const res = await handshake({
+      url: targetUrl,
+      headerName,
+      headerValue: ctx.secret,
+      timeoutMs: 9000
+    });
+    if (!res.ok) {
+      const err = res.error;
+      const status = mcpErrorStatus(err?.code ?? "UNKNOWN");
+      return {
+        ok: false,
+        status,
+        httpStatus: err?.httpStatus ?? null,
+        latencyMs: res.latencyMs,
+        code: err?.code ?? "MCP_FAILED",
+        message: redact(err?.message ?? "MCP 连接失败", 240)
+      };
+    }
+    const toolCount = res.tools.length;
+    const business = res.businessToolCount;
+    return {
+      ok: true,
+      status: toolCount === 0 ? "connected_no_tools" : "connected",
+      httpStatus: 200,
+      latencyMs: res.latencyMs,
+      code: "MCP_OK",
+      message: business !== null
+        ? `协议 ${res.protocolVersion} 握手成功；MCP 工具 ${toolCount} 个，业务工具 ${business} 个`
+        : `协议 ${res.protocolVersion} 握手成功；MCP 工具 ${toolCount} 个`
     };
   }
 
@@ -139,7 +219,6 @@ export async function runCheck(adapter: AdapterId, ctx: AdapterContext): Promise
         message: `无法连接 ${sanitizeUrl(ctx.baseUrl)}`
       };
     }
-    // 只要能建立连接即视为可达，但不升级为「已连接」
     return {
       ok: true,
       status: "pending_verify",
@@ -174,7 +253,7 @@ export async function runCheck(adapter: AdapterId, ctx: AdapterContext): Promise
       return { ok: false, status: "credential_invalid", httpStatus: 401, latencyMs: res.latencyMs, code: "TOKEN_INVALID", message: "Token 无效或已过期" };
     }
     if (res.status === 403) {
-      return { ok: false, status: "credential_invalid", httpStatus: 403, latencyMs: res.latencyMs, code: "TOKEN_FORBIDDEN", message: "Token 权限不足或被限流" };
+      return { ok: false, status: "forbidden", httpStatus: 403, latencyMs: res.latencyMs, code: "TOKEN_FORBIDDEN", message: "Token 权限不足或被限流" };
     }
     if (res.status !== 200) {
       return { ok: false, status: "error", httpStatus: res.status, latencyMs: res.latencyMs, code: "HTTP_ERROR", message: redact(`GitHub 返回 HTTP ${res.status}`) };
@@ -202,8 +281,11 @@ export async function runCheck(adapter: AdapterId, ctx: AdapterContext): Promise
   if (!res) {
     return { ok: false, status: "error", httpStatus: null, latencyMs: 0, code: "NETWORK_ERROR", message: "无法连接 api.cloudflare.com" };
   }
-  if (res.status === 401 || res.status === 403) {
-    return { ok: false, status: "credential_invalid", httpStatus: res.status, latencyMs: res.latencyMs, code: "TOKEN_INVALID", message: "API Token 无效或权限不足" };
+  if (res.status === 401) {
+    return { ok: false, status: "credential_invalid", httpStatus: 401, latencyMs: res.latencyMs, code: "TOKEN_INVALID", message: "API Token 无效" };
+  }
+  if (res.status === 403) {
+    return { ok: false, status: "forbidden", httpStatus: 403, latencyMs: res.latencyMs, code: "TOKEN_FORBIDDEN", message: "API Token 权限不足" };
   }
   if (res.status !== 200 || !parseCfVerify(res.text)) {
     return { ok: false, status: "error", httpStatus: res.status, latencyMs: res.latencyMs, code: "VERIFY_FAILED", message: redact(`Cloudflare 校验失败（HTTP ${res.status}）`) };
@@ -225,10 +307,21 @@ export function computeStatus(input: {
   if (input.adapter === "unsupported") return "unadapted";
   if (!input.hasActiveCredential) return "unconfigured";
   if (input.lastCheckOk === true) {
-    return input.adapter === "generic" ? "pending_verify" : "connected";
+    if (input.adapter === "generic") return "pending_verify";
+    if (input.lastCheckStatus === "connected_no_tools") return "connected_no_tools";
+    return "connected";
   }
   if (input.lastCheckOk === false) {
-    if (input.lastCheckStatus === "credential_invalid") return "credential_invalid";
+    const known = [
+      "credential_invalid",
+      "forbidden",
+      "not_found",
+      "protocol_mismatch",
+      "rate_limited",
+      "timeout",
+      "error"
+    ];
+    if (input.lastCheckStatus && known.includes(input.lastCheckStatus)) return input.lastCheckStatus;
     return "error";
   }
   return "pending_verify";

@@ -7,6 +7,7 @@ import type {
   CheckResult,
   CredentialRow,
   IntegrationRow,
+  McpProfileRow,
   SessionRow
 } from "./types";
 
@@ -102,14 +103,17 @@ export async function insertCredential(
     keyVersion: string;
     status: string;
     mask: string;
+    headerName?: string | null;
+    accountNote?: string | null;
+    baseUrl?: string | null;
   }
 ): Promise<void> {
   const ts = nowIso();
   await db
     .prepare(
       `INSERT INTO integration_credentials
-       (id, integration_id, label, ciphertext, nonce, key_version, status, mask, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (id, integration_id, label, ciphertext, nonce, key_version, status, mask, header_name, account_note, base_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       row.id,
@@ -120,6 +124,9 @@ export async function insertCredential(
       row.keyVersion,
       row.status,
       row.mask,
+      row.headerName ?? null,
+      row.accountNote ?? null,
+      row.baseUrl ?? null,
       ts
     )
     .run();
@@ -392,4 +399,103 @@ export async function countIntegrationsByStatus(db: D1Database): Promise<Record<
   const out: Record<string, number> = {};
   for (const r of results ?? []) out[r.status] = Number(r.n);
   return out;
+}
+/* ------------------------- MCP 连接档案 ------------------------- */
+
+export async function getMcpProfile(
+  db: D1Database,
+  credentialId: string
+): Promise<McpProfileRow | null> {
+  return await db
+    .prepare("SELECT * FROM integration_mcp_profiles WHERE credential_id = ?")
+    .bind(credentialId)
+    .first<McpProfileRow>();
+}
+
+export async function listMcpProfiles(
+  db: D1Database,
+  integrationId: string
+): Promise<McpProfileRow[]> {
+  const res = await db
+    .prepare("SELECT * FROM integration_mcp_profiles WHERE integration_id = ? ORDER BY updated_at DESC")
+    .bind(integrationId)
+    .all<McpProfileRow>();
+  return res.results ?? [];
+}
+
+export async function upsertMcpProfile(db: D1Database, row: McpProfileRow): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO integration_mcp_profiles
+       (credential_id, integration_id, base_url, header_name, protocol_version, server_name, server_version,
+        tools_json, tools_count, next_cursor, business_tools_json, business_tools_count, connected_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(credential_id) DO UPDATE SET
+         base_url = excluded.base_url,
+         header_name = excluded.header_name,
+         protocol_version = excluded.protocol_version,
+         server_name = excluded.server_name,
+         server_version = excluded.server_version,
+         tools_json = excluded.tools_json,
+         tools_count = excluded.tools_count,
+         next_cursor = excluded.next_cursor,
+         business_tools_json = excluded.business_tools_json,
+         business_tools_count = excluded.business_tools_count,
+         connected_at = COALESCE(excluded.connected_at, integration_mcp_profiles.connected_at),
+         updated_at = excluded.updated_at`
+    )
+    .bind(
+      row.credential_id,
+      row.integration_id,
+      row.base_url,
+      row.header_name,
+      row.protocol_version,
+      row.server_name,
+      row.server_version,
+      row.tools_json,
+      row.tools_count,
+      row.next_cursor,
+      row.business_tools_json,
+      row.business_tools_count,
+      row.connected_at,
+      row.updated_at
+    )
+    .run();
+}
+
+export async function deleteMcpProfile(db: D1Database, credentialId: string): Promise<void> {
+  await db.prepare("DELETE FROM integration_mcp_profiles WHERE credential_id = ?").bind(credentialId).run();
+}
+
+/* ------------------------- 跨实例共享限流 ------------------------- */
+
+/**
+ * 固定窗口计数限流（D1 持久化，全实例共享）。
+ * @param scope 限流作用域，例如 mcp:min:integration_id
+ * @param limit 窗口内允许的最大次数
+ * @param windowSeconds 窗口长度（秒）
+ */
+export async function consumeRateLimit(
+  db: D1Database,
+  scope: string,
+  limit: number,
+  windowSeconds: number
+): Promise<{ allowed: boolean; count: number; windowStart: number }> {
+  const now = Math.floor(Date.now() / 1000);
+  const windowStart = now - (now % windowSeconds);
+  const row = await db
+    .prepare(
+      `INSERT INTO request_limits (scope, window_start, count, updated_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(scope) DO UPDATE SET
+         count = CASE WHEN request_limits.window_start = excluded.window_start THEN request_limits.count + 1 ELSE 1 END,
+         window_start = excluded.window_start,
+         updated_at = excluded.updated_at
+       RETURNING count, window_start`
+    )
+    .bind(scope, windowStart, nowIso())
+    .first<{ count: number; window_start: number }>();
+
+  const count = Number(row?.count ?? 1);
+  return { allowed: count <= limit, count, windowStart: Number(row?.window_start ?? windowStart) };
 }

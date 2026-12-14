@@ -432,3 +432,53 @@ td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, mon
   position: fixed; inset: 0; background: rgba(16,24,40,.4); z-index: 45; display: none;
 }
 .bg-mask.show { display: block; }
+/* ---------- P02-001：领星 MCP 面板 ---------- */
+.badge.connected_no_tools { background: var(--warn-soft); color: var(--warn); }
+.badge.forbidden { background: #fdeee2; color: #a3541a; }
+.badge.not_found { background: #fdeee2; color: #a3541a; }
+.badge.protocol_mismatch { background: #efe9fb; color: #5b3fa8; }
+.badge.rate_limited { background: #fff4d6; color: #8a6100; }
+.badge.timeout { background: #eaf1fb; color: #2b5c9b; }
+
+.mcp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.mcp-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.mcp-time { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 18px;
+}
+.mcp-kv { display: flex; gap: 10px; font-size: 13px; padding: 5px 0; border-bottom: 1px dashed #eef1f6; }
+.mcp-k { color: var(--muted); min-width: 108px; flex: 0 0 108px; }
+.mcp-v { color: #22314a; word-break: break-all; }
+
+.secret-wrap { display: flex; gap: 8px; align-items: center; }
+.secret-wrap input { flex: 1; }
+.secret-wrap .btn { white-space: nowrap; }
+
+.mcp-alert { margin-top: 12px; border-radius: 10px; padding: 12px 14px; font-size: 13px; border: 1px solid transparent; }
+.mcp-alert.pending { background: #f4f7ff; border-color: #d8e2fb; color: #27428c; }
+.mcp-alert.ok { background: #eefaf4; border-color: #cbeadb; color: #0b6b4a; }
+.mcp-alert.fail { background: #fdf1f1; border-color: #f3d3d3; color: #a02121; }
+.mcp-alert-title { font-weight: 600; margin-bottom: 4px; }
+.mcp-alert-msg { line-height: 1.6; }
+.mcp-alert-hint { margin-top: 4px; color: inherit; opacity: 0.85; }
+.mcp-stages { margin: 8px 0 0; padding-left: 18px; }
+.mcp-stages li { line-height: 1.7; font-size: 12.5px; }
+
+.tools-list { max-height: 52vh; overflow: auto; margin-top: 8px; }
+.tool-item { padding: 9px 0; border-bottom: 1px dashed #eef1f6; }
+.tool-name { font-weight: 600; font-size: 13.5px; }
+.tool-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin-top: 2px; }
+
+@media (max-width: 760px) {
+  .mcp-grid { grid-template-columns: 1fr; }
+  .mcp-head { flex-direction: column; }
+  .mcp-k { flex-basis: 92px; min-width: 92px; }
+}

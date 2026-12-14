@@ -24,10 +24,17 @@ export interface Env {
 export type IntegrationStatus =
   | "unconfigured"
   | "pending_verify"
+  | "unadapted"
   | "checking"
   | "connected"
-  | "error"
+  | "connected_no_tools"
   | "credential_invalid"
+  | "forbidden"
+  | "not_found"
+  | "protocol_mismatch"
+  | "rate_limited"
+  | "timeout"
+  | "error"
   | "disabled";
 
 export type CredentialStatus = "pending" | "verified" | "failed" | "active" | "retired";
@@ -59,6 +66,9 @@ export interface CredentialRow {
   key_version: string;
   status: CredentialStatus;
   mask: string | null;
+  header_name?: string | null;
+  account_note?: string | null;
+  base_url?: string | null;
   created_at: string;
   activated_at: string | null;
   retired_at: string | null;
@@ -80,7 +90,18 @@ export interface SessionRow {
 
 export interface CheckResult {
   ok: boolean;
-  status: "connected" | "error" | "credential_invalid" | "pending_verify" | "unsupported";
+  status:
+    | "connected"
+    | "connected_no_tools"
+    | "error"
+    | "credential_invalid"
+    | "forbidden"
+    | "not_found"
+    | "protocol_mismatch"
+    | "rate_limited"
+    | "timeout"
+    | "pending_verify"
+    | "unsupported";
   httpStatus: number | null;
   latencyMs: number;
   code: string;
@@ -93,4 +114,21 @@ export interface AuditEntry {
   target?: string | null;
   detail?: Record<string, unknown> | null;
   actor?: string;
+}
+/** MCP 连接档案（与凭证一一对应，支持多账号） */
+export interface McpProfileRow {
+  credential_id: string;
+  integration_id: string;
+  base_url: string;
+  header_name: string;
+  protocol_version: string | null;
+  server_name: string | null;
+  server_version: string | null;
+  tools_json: string | null;
+  tools_count: number;
+  next_cursor: string | null;
+  business_tools_json: string | null;
+  business_tools_count: number | null;
+  connected_at: string | null;
+  updated_at: string;
 }

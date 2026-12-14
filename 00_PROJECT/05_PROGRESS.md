@@ -45,3 +45,12 @@
 - 集成测试与 E2E：未编写。
 - 工作流引擎、智能体执行：未建设。
 - 备份与告警：未建设。
+
+## P02-001 领星 MCP 网页自主对接（2026-12-14）
+
+- 新增 `src/mcp.ts`：Streamable HTTP 客户端，四步握手（initialize → initialized → tools/list → 鉴权探针），JSON/SSE 双解析，超时/重试/体积上限/重定向禁止，错误码归一化。
+- 对接中心新增 `mcp` 适配器与五个后台接口；备份候选凭证、成功原子切换、失败保留候选并保持旧连接。
+- 前端新增领星 MCP 专用面板：三字段 + 账号备注、保存并连接 / 重新检测 / 更换密钥 / 查看工具 / 停用启用、多账号「测试并切换」、阶段进度与中文诊断。
+- 数据库：`0003_mcp_lingxing.sql`（模块正名、凭证扩展列、`integration_mcp_profiles`、`request_limits`）已在测试库与生产库执行。
+- 真实验证：对 `openmcp.lingxing.com` 实测 initialize 200 / initialized 202 / tools/list 返回 4 个网关工具 / 错误密钥命中 `code=102` 判定认证失败。
+- 待用户事项：在 AI-1 后台录入真实领星 MCP 密钥，完成场景一 / 二 / 五的最终真实连接验收。

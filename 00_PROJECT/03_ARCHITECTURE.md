@@ -56,3 +56,39 @@ POST /api/auth/login
 - 加密凭证：`integration_credentials`（ciphertext + nonce + key_version + mask）。
 - 运行记录：`integration_checks`、`audit_logs`、`deployment_records`。
 - 安全记录：`sessions`、`auth_attempts`。
+
+## 六、MCP 客户端与凭证架构（P02-001）
+
+### 6.1 模块划分
+| 模块 | 位置 | 职责 |
+| --- | --- | --- |
+| MCP 协议客户端 | `src/mcp.ts` | Streamable HTTP + JSON-RPC + SSE 解析、会话头回传、握手四步、错误归一化 |
+| 适配器 | `src/integrations.ts` | 地址白名单校验、调用握手、状态映射（含 `mcp` 适配器） |
+| 凭证与档案 | `src/db.ts` | 加密凭证 CRUD、`integration_mcp_profiles`、D1 固定窗口限流 |
+| 管理接口 | `src/api.ts` | `mcp/connect·recheck·disable·enable·tools`、状态组装、失败回写 |
+| 前端面板 | `public/app.js` | 三字段表单、多账号表、阶段进度、中文诊断、工具分页 |
+
+### 6.2 连接流程
+1. 校验 URL 必须是 HTTPS 且命中 `DEFAULT_ALLOWED_HOSTS`（含 `openmcp.lingxing.com`）。
+2. 请求头名称与适配器要求比对（领星必须是 `X-Mcp-Key`），不一致返回 `HEADER_MISMATCH`。
+3. 有新密钥 → 新建候选凭证（`status=pending`，AES-256-GCM 加密）；否则复用指定/现有凭证。
+4. D1 双限流：`mcp:min:<integration>` 60 次/分钟、`mcp:sec:<integration>` 1 次/秒（跨实例共享）。
+5. 服务端内存解密后执行握手：`initialize` → `notifications/initialized` → `tools/list` → `tools/call help`（只读工具目录）。
+6. 失败：写 `integration_checks`、候选凭证置 `failed`；若存在其他生效凭证则保持原状态与原因，不破坏旧连接。
+7. 成功：写 `integration_mcp_profiles`（协议版本、服务端名/版本、工具 JSON、业务工具数、游标），`activateCredential` + 更新集成状态为 `connected / connected_no_tools`（原子批处理）。
+
+### 6.3 数据表
+- `integration_credentials` 扩展 `header_name / account_note / base_url`（每账号独立配置）。
+- `integration_mcp_profiles`：以 `credential_id` 为主键的 MCP 连接档案（含工具快照）。
+- `request_limits`：`scope` 主键的窗口计数，用于跨实例限流。
+
+### 6.4 协议与安全要点
+- 传输：Streamable HTTP，`Accept: application/json, text/event-stream`；同时解析 JSON 与 SSE。
+- 会话：回传 `Mcp-Session-Id` 与 `Mcp-Protocol-Version`（如服务端返回）。
+- 超时 9s、重试上限 2、响应体上限 512KB、`redirect: "manual"`。
+- 鉴权判定：HTTP 401/403 与工具结果中的 `code=102 / success=false` 双重识别；`isError` 不可作为依据。
+- 密钥永不进入 URL、日志、前端响应或错误文案；前端只存掩码。
+
+### 6.5 命名与迁移
+- 模块 ID 保持 `int-leading-mcp` 不变（无损），`key` 由 `leading-mcp` 迁移为 `lingxing-mcp`，显示名统一为「领星 MCP」。
+- 迁移脚本 `05_DATA/migrations/0003_mcp_lingxing.sql` 先测试库、再生产库执行。

@@ -37,6 +37,7 @@ export const LOG_MAX_LIMIT = 200;
 
 /** 允许的对接服务域名白名单（SSRF 防护，按租户可扩展） */
 export const DEFAULT_ALLOWED_HOSTS = [
+  "openmcp.lingxing.com",
   "api.github.com",
   "api.cloudflare.com",
   "api.openai.com",
@@ -47,6 +48,18 @@ export const DEFAULT_ALLOWED_HOSTS = [
   "listing-copy-api.sorilo-uk.com"
 ];
 
+/* ------------------------- MCP（领星）对接参数 ------------------------- */
+
+/** 领星 MCP 官方服务地址（可在后台修改，但必须命中白名单） */
+export const LINGXING_MCP_URL = "https://openmcp.lingxing.com/mcp-servers/lingxing-mcp";
+/** 领星 MCP 官方认证请求头名称 */
+export const LINGXING_MCP_HEADER = "X-Mcp-Key";
+/** 领星官方频率限制：约 1 次/秒、100 次/分钟；这里取更保守的上限 */
+export const MCP_MIN_INTERVAL_MS = 1100;
+export const MCP_MAX_PER_MINUTE = 60;
+/** 单次 MCP 请求超时 */
+export const MCP_TIMEOUT_MS = 9000;
+
 /** 状态中文映射 */
 export const STATUS_LABELS: Record<string, string> = {
   unconfigured: "未配置",
@@ -54,7 +67,13 @@ export const STATUS_LABELS: Record<string, string> = {
   unadapted: "待适配",
   checking: "检测中",
   connected: "已连接",
+  connected_no_tools: "已连接但无可用工具",
+  credential_invalid: "认证失败",
+  forbidden: "权限不足",
+  not_found: "地址错误",
+  protocol_mismatch: "协议不兼容",
+  rate_limited: "服务限流",
+  timeout: "连接超时",
   error: "连接异常",
-  credential_invalid: "凭证失效",
   disabled: "已停用"
 };

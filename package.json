@@ -16,7 +16,8 @@
     "build": "npx wrangler@4 deploy --dry-run --outdir=.wrangler/build",
     "deploy": "npx wrangler@4 deploy",
     "db:migrate:local": "npx wrangler@4 d1 migrations apply ai-1-db --local",
-    "db:migrate:remote": "npx wrangler@4 d1 migrations apply ai-1-db --remote"
+    "db:migrate:remote": "npx wrangler@4 d1 migrations apply ai-1-db --remote",
+    "test:live": "vitest run tests/live --config vitest.config.live.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241218.0",
