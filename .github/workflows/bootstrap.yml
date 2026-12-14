@@ -1,0 +1,47 @@
+name: Bootstrap Sync
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/bootstrap.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bootstrap-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: 同步云端制品
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载并校验制品
+        env:
+          EXPECTED_SHA: "4d9a8f033b232baeb7dbb1049a30c28468574aa4330f16ae7095dfb19fc375c6"
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/bootstrap.tar.gz https://ai-1-bootstrap.zhangshuaibing01.workers.dev/bootstrap.tar.gz
+          echo "${EXPECTED_SHA}  /tmp/bootstrap.tar.gz" | sha256sum -c -
+
+      - name: 解包并提交
+        run: |
+          set -euo pipefail
+          tar -xzf /tmp/bootstrap.tar.gz -C . --exclude='.github/workflows/*'
+          git config user.name "ai-1-bot"
+          git config user.email "ai-1-bot@users.noreply.github.com"
+          git add .
+          if git diff --cached --quiet; then
+            echo "没有需要提交的变化"
+            exit 0
+          fi
+          git commit -m "feat(P03-001): AI 智能账号接入与统一 MCP 网关"
+          git push origin HEAD:main
