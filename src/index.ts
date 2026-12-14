@@ -13,7 +13,7 @@ import { readSession } from "./auth";
 import { redirect, SECURITY_HEADERS } from "./http";
 import type { Env } from "./types";
 
-const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js"];
+const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js"];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
 function withSecurityHeaders(response: Response): Response {
@@ -29,6 +29,7 @@ async function serveAsset(request: Request, env: Env, pathname: string): Promise
   if (pathname === "/login") target = "/login.html";
   if (pathname === "/setup") target = "/setup.html";
   if (pathname === "/ai") target = "/ai.html";
+  if (pathname === "/products") target = "/products.html";
   const assetUrl = new URL(request.url);
   assetUrl.pathname = target;
   const assetRequest = new Request(assetUrl.toString(), request);
@@ -73,6 +74,11 @@ export default {
       // AI 智能账号管理中心（独立页面，同样需要管理员会话）
       if (pathname === "/ai" || pathname === "/ai.html") {
         return withSecurityHeaders(await serveAsset(request, env, "/ai.html"));
+      }
+
+      // 产品资料库（独立页面，需要管理员会话）
+      if (pathname === "/products" || pathname === "/products.html") {
+        return withSecurityHeaders(await serveAsset(request, env, "/products.html"));
       }
 
       const assetResponse = await env.ASSETS.fetch(request);

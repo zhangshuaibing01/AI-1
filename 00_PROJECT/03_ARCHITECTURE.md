@@ -111,3 +111,43 @@ POST /api/auth/login
 - 上游失败分两类：传输/HTTP 失败返回 `-32006`；工具结果内 `code=102` 判为上游认证失败返回 `-32007`。
 - 凭证：仅使用 `integration_credentials` 中当前生效的加密凭证，运行时解密；不缓存明文。
 - 迁移：`05_DATA/migrations/0004_ai_gateway.sql`（账号、令牌、工具注册、调用日志）。
+
+## 七、产品资料库架构（P04-001）
+
+### 7.1 请求路径
+
+- 页面：`GET /products` → `public/products.html` + `public/products.js`（需管理员会话，未登录 302 到 `/login`）。
+- 接口：`/api/products/*` 挂在 `src/api.ts` 的会话、CSRF、同源校验之后，由 `src/products-api.ts` 处理。
+- 同步：Worker 内按批调用上游 `erp_listing`（每批 200 行），前端循环推进 `offset`，单次请求不超 Worker 执行限制。
+
+### 7.2 模块划分
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/products.ts` | 店铺刷新、Listing 拉取与分类、产品 upsert、同步任务、查询、标签 CRUD、统计 |
+| `src/products-api.ts` | `/api/products` 概览、店铺、同步、产品、子体、标签接口 |
+| `public/products.html` / `.js` | 产品资料库 UI（店铺导航、搜索、展开、标签、同步进度、移动端） |
+| `05_DATA/migrations/0006_product_catalog.sql` | 产品库 5 张表与 5 个预设标签 |
+
+### 7.3 数据模型
+
+| 表 | 关键字段 | 说明 |
+| --- | --- | --- |
+| `product_stores` | `integration_key+store_id` 唯一，`product_count/parent_count/last_synced_at/sync_status/last_error` | 店铺登记与同步状态 |
+| `product_catalog` | `integration_key+store_id+record_key` 唯一，`node_type`、`parent_id`、`asin/sku/fnsku`、`is_synthetic`、`is_active` | 父/子/独立/待识别节点 |
+| `product_tags` | `name` 唯一、`color`、`is_preset` | 标签定义 |
+| `product_tag_assignments` | `product_id+tag_id` 唯一 | 产品与标签多对多 |
+| `product_sync_jobs` | `store_id`、`status`、`offset`、`total`、`processed`、`error` | 同步任务与进度 |
+
+产品 ID 为 `pc_` + `sha256(integration|store|recordKey)` 前 24 位，确定性生成，保证重复同步后标签仍绑定同一记录。
+
+### 7.4 分类规则
+
+- `parent_asin` 为空 → `pending`（待识别，不判定独立、不丢弃）。
+- `parent_asin == asin` → `standalone`（确认的独立产品）。
+- 其他 → `child`，按 `parent_asin` 归组；若上游无独立父体记录，合成 `parent` 分组节点（SKU/FNSKU 为空，`is_synthetic=1`）。
+- 唯一键：优先上游稳定 ID；否则店铺内 `msku`；无 `msku` 时 `asin+fnsku`。禁止以 ASIN 单独作唯一键。
+
+### 7.5 同步与标签保护
+
+`startSync` 建任务 → 前端分批 `syncBatch`（每批 200 行）→ `finalizeSync` 将 `last_seen_at < started_at` 的记录置 `is_active=0`、清理无子父节点、重算计数。标签表独立于产品同步，产品 ID 稳定，故重同步不丢失标签；同步失败仅记录错误，不删除旧数据。

@@ -61,3 +61,22 @@
 
 - 豆包需用户在客户端完成一次性自定义连接器绑定。
 - DeepSeek Harness 目前需本机/桌面端运行，纯云端接入受限。
+
+## [0.4.0] - 2026-12-14
+
+### 新增
+
+- 多店铺产品资料库（P04-001）：`/products` 页面与 `/api/products/*` 接口。
+- 领星 MCP 产品同步：店铺列表、Listing 分页拉取、父/子/独立/待识别分类、店铺级与全店级同步任务。
+- D1 迁移 `0006_product_catalog.sql`：`product_stores`、`product_catalog`、`product_tags`、`product_tag_assignments`、`product_sync_jobs`，预置 5 个标签。
+- 产品标签管理：增删改、颜色、父子独立、多对多、按店铺隔离、同步后保留。
+- 产品搜索（SKU/ASIN/FNSKU）、标签筛选、父体展开/收起、分页加载、同步进度、移动端适配。
+
+### 变更
+
+- `src/gateway.ts` 的 `callUpstream` 导出，供产品同步复用上游读取能力（不改变鉴权与权限判定）。
+- `src/index.ts` 增加 `/products` 页面路由与 `/products.js` 公开静态资源。
+
+### 安全
+
+- 产品同步只读，不调用领星写入工具；产品接口要求管理员会话与 CSRF/同源校验；产品业务数据不提交公开仓库。

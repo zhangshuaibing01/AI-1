@@ -104,3 +104,13 @@ AI-1 同时是 MCP 客户端与 MCP 服务端：
 - AI 业务权限只有 `Read` / `Write` 两个开关，不按业务类别细分，也不逐个授权工具。
 - 外部 AI 不保存领星密钥，统一由 AI-1 在服务端解密并转发。
 - 管理入口：后台「AI 智能账号」（`/ai`）。详见 [AI 账号接入](02_INTEGRATIONS/ai-accounts/README.md) 与 [MCP 网关](02_INTEGRATIONS/mcp-gateway/README.md)。
+
+## 产品资料库（P04-001）
+
+- 入口：`/products`（后台 → 业务管理 → 产品资料库），桌面与移动端自适应。
+- 数据源：已连接的领星 MCP，只调用 `amazon_marketplace_store_options` 与 `erp_listing` 两个读取工具，同步过程不产生任何上游写入。
+- 层级：MCP → 店铺 → 父 ASIN → 子 ASIN；不同店铺独立保存，相同 ASIN 不跨店合并。
+- 展示字段严格限定为 `SKU / ASIN / FNSKU` 加内部标签；父体无 FNSKU 时留空，绝不用子体填充。
+- 父子关系只采用上游 `parent_asin`：为空记「待识别」，`parent_asin == asin` 记独立产品；仅在子体存在真实父 ASIN、上游无父体记录时合成父分组节点（SKU/FNSKU 为空并标记 `is_synthetic`）。
+- 标签存于 D1（`product_tags` / `product_tag_assignments`），多对多、按店铺隔离、父子独立；重复同步按稳定产品 ID 保留标签。
+- 同步：店铺级/全店级手动触发，每批 200 行分页推进，记录 `product_sync_jobs`，失败保留旧数据，成功后才下架未再见记录。

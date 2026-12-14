@@ -28,6 +28,7 @@ import { redact, validateServiceUrl } from "./security";
 import { handshake, listTools as mcpListTools, type McpTool } from "./mcp";
 import { handleSetupInit, handleSetupStatus } from "./setup";
 import { handleAiApi } from "./ai-api";
+import { handleProductsApi } from "./products-api";
 import type { CredentialRow, Env, IntegrationRow } from "./types";
 
 const ALLOWED_ORIGIN_HOSTS = ["ai-1.sorilo-uk.com"];
@@ -349,6 +350,11 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
   /* ---------------- AI 智能账号 / MCP 网关 ---------------- */
   if (path.startsWith("/api/ai/")) {
     return await handleAiApi(request, env, url);
+  }
+
+  /* ---------------- 产品资料库 ---------------- */
+  if (path.startsWith("/api/products")) {
+    return await handleProductsApi(request, env, url);
   }
 
   if (path === "/api/overview" && method === "GET") {

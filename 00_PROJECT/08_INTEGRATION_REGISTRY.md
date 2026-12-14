@@ -38,3 +38,14 @@
 ## AI-1 对外网关
 
 `https://ai-1.sorilo-uk.com/mcp`，独立令牌鉴权；上游目前仅 `lingxing-mcp`。
+
+## 产品数据读取（P04-001）
+
+| 项 | 值 |
+| --- | --- |
+| 上游 | 领星 MCP（与 P02 同一连接、同一加密凭证） |
+| 读取工具 | `amazon_marketplace_store_options`（店铺）、`erp_listing`（Listing，单页 ≤200） |
+| 写入工具 | 无；产品同步与标签均不调用上游写入 |
+| 数据落库 | Cloudflare D1 `ai-1-db` 的 `product_stores / product_catalog / product_tags / product_tag_assignments / product_sync_jobs` |
+| 对外接口 | `/api/products/*`（管理员会话） |
+| 对外页面 | `/products` |

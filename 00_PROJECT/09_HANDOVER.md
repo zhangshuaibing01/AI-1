@@ -44,3 +44,13 @@
 - 用户操作：后台「AI 智能账号」新增豆包账号 → 生成令牌 → 豆包工作「新建自定义连接器」填 URL 与 Authorization → 开启 Read → 在豆包发起查询。
 - 注意：令牌只显示一次；撤销后立即失效；Write 开启需用户确认。
 - 已知限制：豆包首次连接必须在豆包客户端完成；DeepSeek Harness 不能纯云端常驻。
+
+## P04-001 交接（2026-12-14）
+
+- 产品库代码：`src/products.ts`、`src/products-api.ts`、`public/products.html`、`public/products.js`、`05_DATA/migrations/0006_product_catalog.sql`。
+- 路由：`/products`（页面，需登录）、`/api/products/*`（会话 + CSRF + 同源校验）。
+- 生产 D1 已应用 0006，并已同步 28 店铺 / 1757 条产品（223 父 / 1063 子 / 548 独立 / 146 待识别 / 父体 FNSKU 空 0）。
+- 同步入口：页面「同步当前店铺」「同步全部店铺」，前端分批调用 `/api/products/sync`，每批 200 行。
+- 排查顺序：先看 `product_stores.sync_status/last_error`，再看 `product_sync_jobs`，最后核对上游 `erp_listing` 的 `total`。
+- 注意：`erp_listing` 只返回 MSKU 级可售 Listing，没有独立父体记录；`parent_asin` 为空是关系缺失，不是独立产品。
+- 未做：利润、广告、销售、库存等指标；不要在本模块擅自扩展字段。

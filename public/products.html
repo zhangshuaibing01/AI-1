@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>产品资料库 · AI-1</title>
+<link rel="icon" href="/favicon.svg" />
+<link rel="stylesheet" href="/styles.css" />
+<style>
+  .pc-shell { max-width: 1180px; margin: 0 auto; padding: 20px 22px 60px; overflow-x: hidden; }
+  .pc-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .pc-top h1 { font-size: 22px; margin: 0; }
+  .pc-top .sub { color: var(--ink-3); font-size: 13px; margin-top: 4px; }
+  .pc-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .pc-layout > aside, .pc-layout > main { min-width: 0; }
+  .store-list { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; padding-right: 2px; }
+  .store-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; background: #fff; }
+  .store-item:hover { border-color: #c7d4ea; }
+  .store-item.active { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(37,99,235,.12); }
+  .store-item .name { font-weight: 600; font-size: 13px; }
+  .store-item .meta { font-size: 11px; color: var(--ink-3); margin-top: 4px; display: flex; justify-content: space-between; gap: 6px; }
+  .pc-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .pc-toolbar input[type=search] { flex: 1 1 220px; min-width: 180px; }
+  .pc-toolbar select { flex: 0 1 150px; }
+  .pc-stats { font-size: 12px; color: var(--ink-3); margin: 6px 0 10px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .pc-table-wrap { border: 1px solid var(--line); border-radius: 14px; overflow: auto; background: #fff; }
+  table.pc { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.pc th, table.pc td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  table.pc th { background: #f7f9fc; color: var(--ink-3); font-weight: 600; font-size: 12px; position: sticky; top: 0; z-index: 1; }
+  table.pc tr.child-row td { background: #fbfcfe; }
+  .expander { border: 0; background: transparent; cursor: pointer; width: 22px; color: var(--ink-3); font-size: 13px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 8px; font-size: 11px; margin: 2px 4px 2px 0; color: #fff; cursor: pointer; }
+  .tag-add { border: 1px dashed #c9d1e0; color: var(--ink-3); background: #fff; border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+  .node-kind { font-size: 10px; border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+  .node-kind.standalone { background: #e8f5ee; color: #0b7a57; }
+  .node-kind.pending { background: #fff4d6; color: #8a6100; }
+  .sync-bar { height: 6px; background: #edf1f7; border-radius: 999px; overflow: hidden; margin: 8px 0; display: none; }
+  .sync-bar > i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+  .pc-empty { padding: 30px; text-align: center; color: var(--ink-3); font-size: 13px; }
+  .tag-modal-mask { position: fixed; inset: 0; background: rgba(16,24,40,.45); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 70; }
+  .tag-modal-mask.show { display: flex; }
+  .tag-modal { background: #fff; border-radius: 16px; width: 100%; max-width: 520px; max-height: 86vh; overflow: auto; }
+  .tag-modal header { padding: 16px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  .tag-modal header h3 { margin: 0; font-size: 15px; }
+  .tag-modal .body { padding: 14px 18px; }
+  .tag-modal .foot { padding: 12px 18px; border-top: 1px solid var(--line); text-align: right; }
+  .tag-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+  .tag-row:last-child { border-bottom: 0; }
+  .tag-row input[type=checkbox] { width: 16px; height: 16px; }
+  .tag-dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .tags-manage { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: #fff; display: none; }
+  .tags-manage.show { display: block; }
+  .tags-manage h3 { margin: 0 0 10px; font-size: 15px; }
+  .tm-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; }
+  .tm-row input[type=text] { flex: 1 1 140px; }
+  .banner { display: none; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 10px; }
+  .banner.error { display: block; background: var(--err-soft); color: var(--err); }
+  .banner.info { display: block; background: var(--brand-soft); color: #1e46c4; }
+  @media (max-width: 860px) {
+    .pc-layout { grid-template-columns: 1fr; }
+    .store-list { flex-direction: row; overflow-x: auto; max-height: none; padding-bottom: 6px; }
+    .store-item { min-width: 170px; flex: 0 0 auto; }
+  }
+  @media (max-width: 720px) {
+    .pc-shell { padding: 14px 12px 50px; }
+    table.pc thead { display: none; }
+    table.pc, table.pc tbody, table.pc tr, table.pc td { display: block; width: 100%; }
+    table.pc tr { border-bottom: 6px solid #f2f5fa; }
+    table.pc td { border: 0; padding: 6px 12px; }
+    table.pc td::before { content: attr(data-label); display: inline-block; width: 64px; color: var(--ink-3); font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<div class="pc-shell">
+  <div class="pc-top">
+    <div>
+      <h1>产品资料库</h1>
+      <div class="sub">领星 MCP → 多店铺 → 父 ASIN → 子 ASIN；只展示 SKU / ASIN / FNSKU 与标签</div>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <a class="btn btn-ghost btn-sm" href="/">返回控制台</a>
+      <a class="btn btn-ghost btn-sm" href="/ai">AI 智能账号</a>
+    </div>
+  </div>
+
+  <div class="banner" id="banner"></div>
+  <div class="sync-bar" id="sync-bar"><i></i></div>
+
+  <div class="pc-layout">
+    <aside>
+      <div class="row" style="margin-bottom:8px;gap:6px">
+        <button class="btn btn-ghost btn-sm" id="refresh-stores">刷新店铺列表</button>
+        <button class="btn btn-sm" id="sync-all">同步全部店铺</button>
+      </div>
+      <div class="store-list" id="store-list"><div class="pc-empty">加载中…</div></div>
+    </aside>
+
+    <main>
+      <div class="pc-toolbar">
+        <input type="search" id="q" placeholder="搜索 SKU / ASIN / FNSKU（当前店铺）" />
+        <select id="tag-filter"><option value="">全部标签</option></select>
+        <button class="btn btn-sm" id="sync-store">同步当前店铺</button>
+        <button class="btn btn-ghost btn-sm" id="manage-tags">标签管理</button>
+      </div>
+      <div class="pc-stats" id="stats"></div>
+
+      <div class="pc-table-wrap">
+        <table class="pc">
+          <thead><tr><th>SKU</th><th>ASIN</th><th>FNSKU</th><th>标签</th><th>子体数</th></tr></thead>
+          <tbody id="rows"><tr><td colspan="5" class="pc-empty">请选择左侧店铺</td></tr></tbody>
+        </table>
+        <div id="more-wrap" style="display:none;text-align:center;padding:12px"><button class="btn btn-ghost btn-sm" id="more">加载更多</button></div>
+      </div>
+
+      <div class="tags-manage" id="tags-manage">
+        <h3>标签管理</h3>
+        <div id="tag-rows"></div>
+        <div class="tm-row" style="margin-top:10px">
+          <input type="text" id="new-tag-name" placeholder="新标签名称，如 主推款" maxlength="20" />
+          <input type="text" id="new-tag-color" value="#2563eb" class="mono" style="width:96px" maxlength="7" />
+          <button class="btn btn-sm" id="add-tag">新增标签</button>
+        </div>
+        <p class="hint">标签仅存于 AI-1 D1，不写回领星；父体与子体标签互相独立。</p>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="tag-modal-mask" id="tag-mask">
+  <div class="tag-modal">
+    <header><h3 id="tag-title">设置标签</h3><button class="close" id="tag-close" aria-label="关闭">×</button></header>
+    <div class="body"><div id="tag-options"></div></div>
+    <div class="foot"><button class="btn" id="tag-done">完成</button></div>
+  </div>
+</div>
+
+<script src="/products.js"></script>
+</body>
+</html>

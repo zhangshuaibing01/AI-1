@@ -148,7 +148,7 @@ interface UpstreamResult {
   latencyMs: number;
 }
 
-async function callUpstream(
+export async function callUpstream(
   env: Env,
   integrationKey: string,
   toolName: string,
