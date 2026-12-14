@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>AI-1 · 自动化工作流管理中心</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="mobile-bar">
+    <button id="menu-btn" type="button">菜单</button>
+    <strong>AI-1</strong>
+  </div>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="mark">AI-1</div>
+        <div class="txt">
+          <strong>AI-1</strong>
+          <span>自动化工作流管理中心</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <a href="#/overview" data-route="overview"><span class="dot"></span>系统总览</a>
+        <a href="#/integrations" data-route="integrations"><span class="dot"></span>软件对接</a>
+        <a href="#/workflows" data-route="workflows"><span class="dot"></span>自动化工作流</a>
+        <a href="#/agents" data-route="agents"><span class="dot"></span>AI 模型与智能体</a>
+        <a href="#/logs" data-route="logs"><span class="dot"></span>运行日志</a>
+        <a href="#/settings" data-route="settings"><span class="dot"></span>系统设置</a>
+      </nav>
+      <div class="foot">
+        <div id="side-version">版本 0.1.0</div>
+        <div id="side-env">生产环境</div>
+      </div>
+    </aside>
+
+    <div class="bg-mask" id="bg-mask"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <h2 id="page-title">系统总览</h2>
+        <div class="right">
+          <span class="hide-sm" id="session-info">会话有效</span>
+          <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">退出登录</button>
+        </div>
+      </header>
+      <div class="content" id="view">
+        <div class="empty"><div class="big">加载中…</div></div>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal-mask" id="modal-mask">
+    <div class="modal" role="dialog" aria-modal="true">
+      <header>
+        <h3 id="modal-title">标题</h3>
+        <button class="close" id="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="body" id="modal-body"></div>
+      <div class="foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

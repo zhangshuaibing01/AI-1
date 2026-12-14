@@ -1,0 +1,83 @@
+/**
+ * AI-1 Worker 入口
+ * 路由策略：
+ *   /api/*            → 管理 API
+ *   /login            → 登录页（公开）
+ *   /static/*         → 静态资源（公开）
+ *   其他页面           → 校验会话，未登录跳转 /login
+ */
+
+import { handleApi } from "./api";
+import { readSession } from "./auth";
+import { redirect, SECURITY_HEADERS } from "./http";
+import type { Env } from "./types";
+
+const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg"];
+const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
+
+function withSecurityHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  return new Response(response.body, { status: response.status, headers });
+}
+
+async function serveAsset(request: Request, env: Env, pathname: string): Promise<Response> {
+  let target = pathname;
+  if (pathname === "/login") target = "/login.html";
+  if (pathname === "/setup") target = "/setup.html";
+  const assetUrl = new URL(request.url);
+  assetUrl.pathname = target;
+  const assetRequest = new Request(assetUrl.toString(), request);
+  return await env.ASSETS.fetch(assetRequest);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    try {
+      if (pathname.startsWith("/api/")) {
+        return withSecurityHeaders(await handleApi(request, env, url));
+      }
+
+      const isPublicAsset = PUBLIC_ASSET_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "?"));
+      const isPublicPage = PUBLIC_PAGES.includes(pathname);
+
+      if (isPublicAsset || isPublicPage) {
+        return withSecurityHeaders(await serveAsset(request, env, pathname));
+      }
+
+      // 受保护页面：必须已登录
+      const session = await readSession(request, env);
+      if (!session) {
+        if (pathname === "/" || pathname === "/index.html") {
+          return redirect("/login");
+        }
+        return redirect("/login");
+      }
+
+      if (pathname === "/" || pathname === "/index.html") {
+        return withSecurityHeaders(await serveAsset(request, env, "/index.html"));
+      }
+
+      const assetResponse = await env.ASSETS.fetch(request);
+      if (assetResponse.status === 404 && !pathname.includes(".")) {
+        // 前端 hash 路由：回落到主页面
+        return withSecurityHeaders(await serveAsset(request, env, "/index.html"));
+      }
+      return withSecurityHeaders(assetResponse);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "unknown";
+      return new Response(
+        JSON.stringify({ success: false, code: "INTERNAL_ERROR", message: "服务内部错误", detail: message.slice(0, 120) }),
+        {
+          status: 500,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+        }
+      );
+    }
+  }
+};

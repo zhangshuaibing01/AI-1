@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>登录 · AI-1 自动化工作流管理中心</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="login-wrap">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand-badge">AI-1</div>
+      <h1 id="login-title">AI-1</h1>
+      <p class="sub">AI 自动化工作流管理中心 · 管理员登录</p>
+
+      <form id="login-form" autocomplete="off" novalidate>
+        <div class="field">
+          <label for="password">管理员密码</label>
+          <div class="input-group">
+            <input id="password" name="password" type="password" inputmode="text"
+                   autocomplete="current-password" placeholder="请输入管理员密码" required maxlength="512" />
+            <button class="toggle-eye" type="button" id="toggle-eye" aria-label="显示密码">显示</button>
+          </div>
+        </div>
+        <button class="btn btn-block" type="submit" id="submit-btn">登录</button>
+      </form>
+
+      <div class="alert" id="alert" role="alert" aria-live="polite"></div>
+
+      <div class="login-foot">
+        <span>仅限授权管理员访问</span>
+        <span>连续输错将触发限流</span>
+      </div>
+    </section>
+  </main>
+  <script src="/login.js"></script>
+</body>
+</html>

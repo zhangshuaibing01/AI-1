@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-1",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ai-1-db",
+      "database_id": "6fb414f4-d9e8-4ab6-8b1d-071c8a3f3232",
+      "migrations_dir": "05_DATA/migrations"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "ai-1.sorilo-uk.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "APP_VERSION": "0.1.0",
+    "APP_ENV": "production"
+  }
+}

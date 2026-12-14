@@ -1,0 +1,612 @@
+/* AI-1 管理后台前端（原生 JS，无构建步骤） */
+(function () {
+  "use strict";
+
+  var state = {
+    csrf: null,
+    app: { name: "AI-1", version: "0.1.0", env: "production" },
+    integrations: [],
+    statusLabels: {},
+    currentKey: null,
+    logCategory: ""
+  };
+
+  var view = document.getElementById("view");
+  var pageTitle = document.getElementById("page-title");
+
+  /* -------------------- 基础工具 -------------------- */
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  var toastTimer = null;
+  function toast(message, isError) {
+    var el = document.getElementById("toast");
+    el.textContent = message;
+    el.className = "toast show" + (isError ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast"; }, 3200);
+  }
+
+  function api(path, options) {
+    options = options || {};
+    var init = {
+      method: options.method || "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {}
+    };
+    if (options.body !== undefined) {
+      init.headers["content-type"] = "application/json";
+      init.body = JSON.stringify(options.body);
+    }
+    if (init.method !== "GET") {
+      if (state.csrf) init.headers["x-csrf-token"] = state.csrf;
+    }
+    return fetch(path, init).then(function (resp) {
+      if (resp.status === 401 && path !== "/api/auth/login") {
+        location.replace("/login");
+        return Promise.reject(new Error("unauthenticated"));
+      }
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          var err = new Error(data.message || "请求失败");
+          err.payload = data;
+          err.status = resp.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return esc(iso);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+      p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function badge(status) {
+    var label = state.statusLabels[status] || status;
+    return '<span class="badge ' + esc(status) + '">' + esc(label) + "</span>";
+  }
+
+  /* -------------------- 弹窗 -------------------- */
+
+  var modalMask = document.getElementById("modal-mask");
+  var modalTitle = document.getElementById("modal-title");
+  var modalBody = document.getElementById("modal-body");
+  var modalFoot = document.getElementById("modal-foot");
+
+  function openModal(title, bodyHtml, footHtml) {
+    modalTitle.textContent = title;
+    modalBody.innerHTML = bodyHtml;
+    modalFoot.innerHTML = footHtml || "";
+    modalMask.classList.add("show");
+  }
+
+  function closeModal() {
+    modalMask.classList.remove("show");
+    modalBody.innerHTML = "";
+    modalFoot.innerHTML = "";
+  }
+
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  modalMask.addEventListener("click", function (event) {
+    if (event.target === modalMask) closeModal();
+  });
+
+  /* -------------------- 路由 -------------------- */
+
+  function parseRoute() {
+    var hash = location.hash.replace(/^#\/?/, "");
+    var parts = hash.split("/").filter(Boolean);
+    if (!parts.length) return { name: "overview" };
+    return { name: parts[0], param: parts[1] };
+  }
+
+  function setActiveNav(name) {
+    Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
+      a.classList.toggle("active", a.getAttribute("data-route") === name);
+    });
+  }
+
+  var titles = {
+    overview: "系统总览",
+    integrations: "软件对接",
+    workflows: "自动化工作流",
+    agents: "AI 模型与智能体",
+    logs: "运行日志",
+    settings: "系统设置"
+  };
+
+  function route() {
+    var r = parseRoute();
+    setActiveNav(r.name);
+    pageTitle.textContent = titles[r.name] || "AI-1";
+    document.getElementById("sidebar").classList.remove("open");
+    document.getElementById("bg-mask").classList.remove("show");
+
+    if (r.name === "overview") return renderOverview();
+    if (r.name === "integrations") return r.param ? renderIntegrationDetail(r.param) : renderIntegrations();
+    if (r.name === "workflows") return renderWorkflows();
+    if (r.name === "agents") return renderAgents();
+    if (r.name === "logs") return renderLogs();
+    if (r.name === "settings") return renderSettings();
+    return renderOverview();
+  }
+
+  window.addEventListener("hashchange", route);
+
+  /* -------------------- 系统总览 -------------------- */
+
+  function renderOverview() {
+    view.innerHTML = '<div class="empty"><div class="big">加载中…</div></div>';
+    api("/api/overview").then(function (data) {
+      state.app = data.app || state.app;
+      var c = data.counts || {};
+      var checks = data.last_checks || [];
+      var logs = data.recent_logs || [];
+
+      var html = "";
+      html += '<div class="grid cols-4">';
+      html += statCard("对接软件总数", c.integrations_total || 0, "");
+      html += statCard("已连接", c.connected || 0, "ok");
+      html += statCard("未连接", c.unconnected || 0, "warn");
+      html += statCard("连接异常", c.abnormal || 0, "err");
+      html += "</div>";
+
+      var rt = data.runtime || {};
+      var dep = data.deployment || {};
+      html += '<div class="section-title"><h3>系统状态</h3></div>';
+      html += '<div class="card"><table><tbody>';
+      html += row2("系统版本", esc(state.app.version));
+      html += row2("运行环境", esc(state.app.env));
+      html += row2("Worker 状态", (rt.worker && rt.worker.status === "running") ? "运行中 · " + esc(rt.worker.name) : "未知");
+      html += row2("D1 数据库状态", (rt.d1 && rt.d1.status === "ok") ? "正常 · " + esc(rt.d1.database) : "异常");
+      html += row2("云端存储状态", esc((rt.storage && rt.storage.r2) || "未启用") + ' <span class="hint">' + esc((rt.storage && rt.storage.note) || "") + "</span>");
+      html += row2("最近部署时间", fmtTime(dep.deployed_at));
+      html += row2("对应 Commit", dep.commit_sha ? '<span class="mono">' + esc(String(dep.commit_sha).slice(0, 12)) + "</span>" : '<span class="hint">未记录</span>');
+      html += row2("工作流运行数量", String(data.workflow_runs_today || 0) + ' <span class="hint">（' + esc(data.workflow_note || "") + "）</span>");
+      html += row2("当前时间", fmtTime(new Date().toISOString()));
+      html += "</tbody></table></div>";
+
+      html += '<div class="section-title"><h3>最近检测记录</h3></div>';
+      if (!checks.length) {
+        html += '<div class="card"><div class="empty">暂无检测记录。请前往「软件对接」执行连接检测。</div></div>';
+      } else {
+        html += '<div class="card" style="padding:6px 14px"><table><thead><tr><th>模块</th><th>结果</th><th>HTTP</th><th>耗时</th><th>时间</th></tr></thead><tbody>';
+        checks.forEach(function (x) {
+          html += "<tr><td>" + esc(x.integration_name || x.integration_key) + "</td><td>" + badge(x.status) +
+            "</td><td>" + esc(x.http_status == null ? "—" : x.http_status) + "</td><td>" +
+            esc(x.latency_ms == null ? "—" : x.latency_ms + " ms") + "</td><td>" + fmtTime(x.checked_at) + "</td></tr>";
+        });
+        html += "</tbody></table></div>";
+      }
+
+      html += '<div class="section-title"><h3>最近操作记录</h3></div>';
+      html += '<div class="card" style="padding:6px 14px">' + logTable(logs) + "</div>";
+
+      view.innerHTML = html;
+      updateSideMeta();
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  function statCard(label, value, tone) {
+    return '<div class="card stat"><div class="label">' + esc(label) + '</div><div class="value ' + tone + '">' + value + "</div></div>";
+  }
+
+  function row2(label, valueHtml) {
+    return "<tr><th style=\"width:200px\">" + esc(label) + "</th><td>" + valueHtml + "</td></tr>";
+  }
+
+  function updateSideMeta() {
+    document.getElementById("side-version").textContent = "版本 " + state.app.version;
+    document.getElementById("side-env").textContent = state.app.env === "production" ? "生产环境" : esc(state.app.env);
+  }
+
+  /* -------------------- 软件对接 -------------------- */
+
+  function loadIntegrations() {
+    return api("/api/integrations").then(function (data) {
+      state.integrations = data.integrations || [];
+      state.statusLabels = data.status_labels || {};
+      return state.integrations;
+    });
+  }
+
+  function renderIntegrations() {
+    view.innerHTML = '<div class="empty"><div class="big">加载中…</div></div>';
+    loadIntegrations().then(function (list) {
+      var html = '<div class="note" style="margin-bottom:14px">领先 MCP、SIF、AI 模型尚未取得官方接口规范，仅登记配置，状态显示为「待验证」，不视为已对接。GitHub 与 Cloudflare 使用官方接口做真实身份校验。</div>';
+      html += '<div class="grid cols-2">';
+      list.forEach(function (i) {
+        html += '<div class="card integration-card">';
+        html += '<div class="integration-head"><div><div class="name">' + esc(i.name) + "</div>" +
+          '<div class="desc">' + esc(i.description || "暂无描述") + "</div></div>" + badge(i.status) + "</div>";
+        html += '<div class="integration-meta">';
+        html += "<span>适配器：" + esc(i.adapter_label) + "</span>";
+        html += "<span>凭证：" + esc(i.active_credential ? i.active_credential.mask : "未配置") + "</span>";
+        html += "<span>最近检测：" + fmtTime(i.last_checked_at) + "</span>";
+        html += "</div>";
+        if (i.last_error) {
+          html += '<div class="hint">' + esc(i.last_error) + "</div>";
+        }
+        html += '<div class="integration-actions">';
+        html += '<button class="btn btn-ghost btn-sm" data-open="' + esc(i.key) + '">管理配置</button>';
+        html += "</div></div>";
+      });
+      html += "</div>";
+      view.innerHTML = html;
+
+      Array.prototype.forEach.call(view.querySelectorAll("[data-open]"), function (btn) {
+        btn.addEventListener("click", function () {
+          location.hash = "#/integrations/" + btn.getAttribute("data-open");
+        });
+      });
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  function renderIntegrationDetail(key) {
+    state.currentKey = key;
+    view.innerHTML = '<div class="empty"><div class="big">加载中…</div></div>';
+
+    api("/api/integrations/" + encodeURIComponent(key)).then(function (data) {
+      var i = data.integration;
+      var creds = data.credentials || [];
+
+      var html = '<div class="section-title"><h3>' + esc(i.name) + " " + badge(i.status) +
+        '</h3><a class="btn btn-ghost btn-sm" href="#/integrations">返回列表</a></div>';
+
+      html += '<div class="card" style="margin-bottom:14px">';
+      html += '<div class="integration-meta" style="margin-bottom:10px">';
+      html += "<span>适配器：" + esc(i.adapter_label) + "</span>";
+      html += "<span>业务级验证：" + (i.business_level ? "是" : "否") + "</span>";
+      html += "<span>最近检测：" + fmtTime(i.last_checked_at) + "</span>";
+      html += "</div>";
+      html += '<div class="note">' + esc(i.adapter_note) + "</div>";
+      if (i.last_error) html += '<div class="hint" style="color:#b02a2a">最近错误：' + esc(i.last_error) + "</div>";
+      html += "</div>";
+
+      html += '<div class="card" style="margin-bottom:14px"><h3>基础配置</h3>';
+      html += '<form id="cfg-form"><div class="row">';
+      html += '<div class="field"><label>显示名称</label><input id="cfg-name" type="text" value="' + esc(i.name) + '" maxlength="60" /></div>';
+      html += '<div class="field"><label>认证方式</label><select id="cfg-auth">' +
+        option("bearer", "Bearer Token", i.auth_type) +
+        option("api_key", "API Key", i.auth_type) +
+        option("basic", "Basic", i.auth_type) +
+        "</select></div>";
+      html += "</div>";
+      html += '<div class="field"><label>服务地址（仅允许白名单内的 HTTPS 域名）</label><input id="cfg-url" type="text" value="' + esc(i.base_url || "") + '" placeholder="https://api.example.com" /></div>';
+      html += '<div class="field"><label>描述</label><textarea id="cfg-desc" rows="2" maxlength="300">' + esc(i.description || "") + "</textarea></div>";
+      html += '<div class="row"><label style="display:flex;align-items:center;gap:8px;font-size:13.5px"><input id="cfg-enabled" type="checkbox" ' + (i.enabled ? "checked" : "") + ' style="width:auto" /> 启用该对接模块</label></div>';
+      html += '<div class="row" style="margin-top:14px"><button class="btn" type="submit">保存配置</button>';
+      html += '<button class="btn btn-ghost" type="button" id="btn-test">使用当前凭证检测连接</button></div>';
+      html += "</form></div>";
+
+      html += '<div class="section-title"><h3>凭证管理</h3><button class="btn btn-sm" id="btn-add-cred" type="button">录入新凭证</button></div>';
+      html += '<div class="card" style="padding:6px 14px">';
+      if (!creds.length) {
+        html += '<div class="empty">尚未录入凭证。录入后需先「检测」，通过后才能「启用」。</div>';
+      } else {
+        html += "<table><thead><tr><th>标签</th><th>掩码</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>";
+        creds.forEach(function (c) {
+          html += "<tr><td>" + esc(c.label) + '</td><td class="mono">' + esc(c.mask) + "</td><td>" + credStatusBadge(c.status) +
+            "</td><td>" + fmtTime(c.created_at) + "</td><td>";
+          if (i.adapter !== "unsupported") {
+            html += '<button class="btn btn-ghost btn-sm" data-cred-test="' + c.id + '">检测</button> ';
+          }
+          if (c.status === "verified") {
+            html += '<button class="btn btn-sm" data-cred-activate="' + c.id + '">启用</button> ';
+          }
+          if (c.status !== "active") {
+            html += '<button class="btn btn-ghost btn-sm" data-cred-del="' + c.id + '">删除</button>';
+          }
+          html += "</td></tr>";
+        });
+        html += "</tbody></table>";
+      }
+      html += "</div>";
+
+      view.innerHTML = html;
+      bindDetail(i, creds);
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  function option(value, label, current) {
+    return '<option value="' + value + '"' + (value === current ? " selected" : "") + ">" + esc(label) + "</option>";
+  }
+
+  function credStatusBadge(status) {
+    var map = { pending: "待验证", verified: "已验证", failed: "验证失败", active: "生效中", retired: "已停用" };
+    var cls = status === "active" ? "connected" : status === "failed" ? "error" : "unconfigured";
+    return '<span class="badge ' + cls + '">' + esc(map[status] || status) + "</span>";
+  }
+
+  function bindDetail(i, creds) {
+    var form = document.getElementById("cfg-form");
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var body = {
+        name: document.getElementById("cfg-name").value.trim(),
+        auth_type: document.getElementById("cfg-auth").value,
+        base_url: document.getElementById("cfg-url").value.trim() || null,
+        description: document.getElementById("cfg-desc").value.trim(),
+        enabled: document.getElementById("cfg-enabled").checked
+      };
+      api("/api/integrations/" + encodeURIComponent(i.key), { method: "PATCH", body: body })
+        .then(function () { toast("配置已保存"); renderIntegrationDetail(i.key); })
+        .catch(function (err) { toast(err.message, true); });
+    });
+
+    document.getElementById("btn-test").addEventListener("click", function (event) {
+      var btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "检测中…";
+      api("/api/integrations/" + encodeURIComponent(i.key) + "/test", { method: "POST" })
+        .then(function (data) {
+          toast("检测完成：" + (data.result && data.result.message ? data.result.message : "已提交"));
+          renderIntegrationDetail(i.key);
+        })
+        .catch(function (err) {
+          toast(err.message, true);
+          btn.disabled = false;
+          btn.textContent = "使用当前凭证检测连接";
+        });
+    });
+
+    document.getElementById("btn-add-cred").addEventListener("click", function () {
+      openModal("录入新凭证",
+        '<div class="field"><label>凭证标签</label><input id="cred-label" type="text" maxlength="60" placeholder="例如：主账号 Token" /></div>' +
+        '<div class="field"><label>凭证内容</label><textarea id="cred-secret" rows="3" placeholder="粘贴 API Key / Token"></textarea>' +
+        '<div class="hint">凭证将在服务端使用 AES-256-GCM 加密后存入数据库，页面不会回显明文。</div></div>',
+        '<button class="btn btn-ghost" type="button" id="modal-cancel">取消</button><button class="btn" type="button" id="cred-save">保存</button>');
+
+      document.getElementById("modal-cancel").addEventListener("click", closeModal);
+      document.getElementById("cred-save").addEventListener("click", function () {
+        var label = document.getElementById("cred-label").value.trim() || "默认配置";
+        var secret = document.getElementById("cred-secret").value;
+        if (!secret || secret.length < 8) { toast("凭证内容至少 8 位", true); return; }
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/credentials", {
+          method: "POST",
+          body: { label: label, secret: secret }
+        }).then(function () {
+          closeModal();
+          toast("凭证已加密保存，请先检测再启用");
+          renderIntegrationDetail(i.key);
+        }).catch(function (err) { toast(err.message, true); });
+      });
+    });
+
+    Array.prototype.forEach.call(view.querySelectorAll("[data-cred-test]"), function (btn) {
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        btn.textContent = "检测中…";
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/credentials/" + btn.getAttribute("data-cred-test") + "/test", { method: "POST" })
+          .then(function (data) {
+            toast("检测完成：" + (data.result && data.result.message ? data.result.message : ""));
+            renderIntegrationDetail(i.key);
+          })
+          .catch(function (err) {
+            toast(err.message, true);
+            btn.disabled = false;
+            btn.textContent = "检测";
+          });
+      });
+    });
+
+    Array.prototype.forEach.call(view.querySelectorAll("[data-cred-activate]"), function (btn) {
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        btn.textContent = "切换中…";
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/credentials/" + btn.getAttribute("data-cred-activate") + "/activate", { method: "POST" })
+          .then(function () {
+            toast("已切换生效凭证");
+            renderIntegrationDetail(i.key);
+          })
+          .catch(function (err) {
+            toast(err.message, true);
+            btn.disabled = false;
+            btn.textContent = "启用";
+          });
+      });
+    });
+
+    Array.prototype.forEach.call(view.querySelectorAll("[data-cred-del]"), function (btn) {
+      btn.addEventListener("click", function () {
+        if (!confirm("确认删除该凭证？删除后不可恢复。")) return;
+        api("/api/integrations/" + encodeURIComponent(i.key) + "/credentials/" + btn.getAttribute("data-cred-del"), { method: "DELETE" })
+          .then(function () { toast("已删除"); renderIntegrationDetail(i.key); })
+          .catch(function (err) { toast(err.message, true); });
+      });
+    });
+  }
+
+  /* -------------------- 工作流 / 智能体 -------------------- */
+
+  function renderWorkflows() {
+    api("/api/workflows").then(function (data) {
+      view.innerHTML =
+        '<div class="card"><div class="empty"><div class="big">' + ((data.total_definitions || 0) ? "工作流定义" : "暂无工作流") + "</div>" +
+        "<div>" + esc(data.message || ("共 " + (data.total_definitions || 0) + " 个定义，累计运行 " + (data.total_runs || 0) + " 次")) + "</div>" +
+        '<div class="hint" style="margin-top:10px">工作流引擎：' + (data.engine_ready ? "已就绪" : "未启用") + "</div></div></div>";
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  function renderAgents() {
+    api("/api/agents").then(function (data) {
+      view.innerHTML = '<div class="card"><div class="empty"><div class="big">暂无智能体</div><div>' +
+        esc(data.message) + "</div></div></div>";
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  /* -------------------- 运行日志 -------------------- */
+
+  function logTable(logs) {
+    if (!logs || !logs.length) return '<div class="empty">暂无记录</div>';
+    var cat = { auth: "认证", check: "检测", config: "配置", operation: "操作", workflow: "工作流" };
+    var html = "<table><thead><tr><th style=\"width:110px\">分类</th><th style=\"width:200px\">动作</th><th>对象</th><th style=\"width:170px\">时间</th></tr></thead><tbody>";
+    logs.forEach(function (l) {
+      html += "<tr><td>" + esc(cat[l.category] || l.category) + "</td><td class=\"mono\">" + esc(l.action) +
+        "</td><td>" + esc(l.target || "—") + "</td><td>" + fmtTime(l.created_at) + "</td></tr>";
+    });
+    html += "</tbody></table>";
+    return html;
+  }
+
+  function renderLogs() {
+    var cats = [
+      { v: "", t: "全部" },
+      { v: "auth", t: "认证" },
+      { v: "check", t: "连接检测" },
+      { v: "config", t: "配置变更" },
+      { v: "operation", t: "系统操作" },
+      { v: "workflow", t: "工作流" }
+    ];
+    var bar = '<div class="row" style="margin-bottom:14px;max-width:520px">' +
+      '<select id="log-cat">' + cats.map(function (c) {
+        return '<option value="' + c.v + '"' + (c.v === state.logCategory ? " selected" : "") + ">" + c.t + "</option>";
+      }).join("") + "</select></div>";
+
+    view.innerHTML = bar + '<div class="card" style="padding:6px 14px"><div class="empty">加载中…</div></div>';
+
+    document.getElementById("log-cat").addEventListener("change", function (event) {
+      state.logCategory = event.target.value;
+      renderLogs();
+    });
+
+    var q = state.logCategory ? "?category=" + encodeURIComponent(state.logCategory) : "";
+    api("/api/logs" + q).then(function (data) {
+      view.querySelector(".card").innerHTML = logTable(data.logs);
+    }).catch(function (err) {
+      view.querySelector(".card").innerHTML = '<div class="empty">加载失败：' + esc(err.message) + "</div>";
+    });
+  }
+
+  /* -------------------- 系统设置 -------------------- */
+
+  function renderSettings() {
+    api("/api/settings").then(function (data) {
+      var html = '<div class="card" style="margin-bottom:14px"><h3>系统信息</h3><table><tbody>';
+      html += row2("项目名称", esc(data.app.name));
+      html += row2("版本", esc(data.app.version));
+      html += row2("运行环境", esc(data.app.env));
+      html += row2("凭证加密", esc(data.security.credential_encryption));
+      html += row2("会话有效期", data.security.session_ttl_hours + " 小时（最长 " + data.security.session_max_lifetime_hours + " 小时）");
+      html += row2("密码派生", "PBKDF2-SHA256 / " + data.security.pbkdf2_iterations + " 次迭代");
+      html += "</tbody></table></div>";
+
+      html += '<div class="card" style="margin-bottom:14px"><h3>修改管理员密码</h3>' +
+        '<form id="pwd-form">' +
+        '<div class="field"><label>当前密码</label><input id="pwd-cur" type="password" autocomplete="current-password" /></div>' +
+        '<div class="field"><label>新密码（不少于 ' + data.security.password_min_length + ' 位，需含字母与数字）</label><input id="pwd-new" type="password" autocomplete="new-password" /></div>' +
+        '<div class="field"><label>确认新密码</label><input id="pwd-new2" type="password" autocomplete="new-password" /></div>' +
+        '<button class="btn" type="submit">更新密码</button>' +
+        '<div class="hint">密码更新后所有会话立即失效，需要使用新密码重新登录。</div>' +
+        "</form></div>";
+
+      html += '<div class="card" style="margin-bottom:14px"><h3>会话管理</h3>';
+      html += '<div style="padding:6px 0">';
+      var sessions = data.sessions || [];
+      if (!sessions.length) html += '<div class="empty">暂无活动会话</div>';
+      else {
+        html += "<table><thead><tr><th>设备</th><th>最近活动</th><th>到期</th><th>操作</th></tr></thead><tbody>";
+        sessions.forEach(function (s) {
+          html += "<tr><td>" + (s.current ? "<strong>当前会话</strong><br>" : "") + '<span class="hint">' + esc((s.user_agent || "未知设备").slice(0, 60)) + "</span></td><td>" +
+            fmtTime(s.last_seen_at) + "</td><td>" + fmtTime(s.expires_at) + "</td><td>" +
+            (s.current ? "—" : '<button class="btn btn-ghost btn-sm" data-revoke="' + s.id + '">注销</button>') + "</td></tr>";
+        });
+        html += "</tbody></table>";
+      }
+      html += "</div></div>";
+
+      html += '<div class="card"><h3>非敏感配置导出</h3><p class="muted">导出对接模块的公开配置，不包含任何凭证与日志。</p>' +
+        '<button class="btn btn-ghost" id="btn-export" type="button">下载 JSON</button></div>';
+
+      view.innerHTML = html;
+
+      document.getElementById("pwd-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        var cur = document.getElementById("pwd-cur").value;
+        var np = document.getElementById("pwd-new").value;
+        var np2 = document.getElementById("pwd-new2").value;
+        if (np !== np2) { toast("两次输入的新密码不一致", true); return; }
+        api("/api/auth/change-password", { method: "POST", body: { current_password: cur, new_password: np } })
+          .then(function () {
+            toast("密码已更新，请重新登录");
+            setTimeout(function () { location.replace("/login"); }, 1200);
+          })
+          .catch(function (err) { toast(err.message, true); });
+      });
+
+      Array.prototype.forEach.call(view.querySelectorAll("[data-revoke]"), function (btn) {
+        btn.addEventListener("click", function () {
+          api("/api/sessions/" + btn.getAttribute("data-revoke"), { method: "DELETE" })
+            .then(function () { toast("会话已注销"); renderSettings(); })
+            .catch(function (err) { toast(err.message, true); });
+        });
+      });
+
+      document.getElementById("btn-export").addEventListener("click", function () {
+        api("/api/settings/export").then(function (res) {
+          var blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
+          var a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "ai-1-config-export.json";
+          a.click();
+          URL.revokeObjectURL(a.href);
+          toast("已导出");
+        }).catch(function (err) { toast(err.message, true); });
+      });
+    }).catch(function (err) {
+      view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
+    });
+  }
+
+  /* -------------------- 启动 -------------------- */
+
+  document.getElementById("logout-btn").addEventListener("click", function () {
+    api("/api/auth/logout", { method: "POST" })
+      .then(function () { location.replace("/login"); })
+      .catch(function () { location.replace("/login"); });
+  });
+
+  document.getElementById("menu-btn").addEventListener("click", function () {
+    document.getElementById("sidebar").classList.add("open");
+    document.getElementById("bg-mask").classList.add("show");
+  });
+
+  document.getElementById("bg-mask").addEventListener("click", function () {
+    document.getElementById("sidebar").classList.remove("open");
+    document.getElementById("bg-mask").classList.remove("show");
+  });
+
+  api("/api/session").then(function (data) {
+    state.csrf = data.csrf_token;
+    var exp = new Date(data.expires_at);
+    document.getElementById("session-info").textContent = "会话至 " + exp.getHours() + ":" + String(exp.getMinutes()).padStart(2, "0");
+    if (!location.hash) location.hash = "#/overview";
+    route();
+  }).catch(function () {
+    location.replace("/login");
+  });
+})();

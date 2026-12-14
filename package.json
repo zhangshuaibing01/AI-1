@@ -1,0 +1,26 @@
+{
+  "name": "ai-1",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-1 自动化工作流管理平台（Cloudflare Workers + D1）",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npx wrangler@4 dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "npm run typecheck",
+    "build": "npx wrangler@4 deploy --dry-run --outdir=.wrangler/build",
+    "deploy": "npx wrangler@4 deploy",
+    "db:migrate:local": "npx wrangler@4 d1 migrations apply ai-1-db --local",
+    "db:migrate:remote": "npx wrangler@4 d1 migrations apply ai-1-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241218.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

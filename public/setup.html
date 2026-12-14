@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>安全初始化 · AI-1</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="login-wrap">
+    <section class="login-card" aria-labelledby="setup-title">
+      <div class="brand-badge">AI-1</div>
+      <h1 id="setup-title">安全初始化</h1>
+      <p class="sub">设置管理员密码 · 仅可执行一次</p>
+
+      <form id="setup-form" autocomplete="off" novalidate>
+        <div class="field">
+          <label for="token">初始化令牌 SETUP_TOKEN</label>
+          <input id="token" type="password" autocomplete="off" placeholder="在 Cloudflare Dashboard 中设置的令牌" />
+          <div class="hint">该令牌只能由 Cloudflare 账号管理员在 Workers 加密变量中设置与查看。</div>
+        </div>
+        <div class="field">
+          <label for="pwd1">管理员密码（不少于 16 位，需含字母与数字）</label>
+          <div class="input-group">
+            <input id="pwd1" type="password" autocomplete="new-password" maxlength="256" />
+            <button class="toggle-eye" type="button" data-eye="pwd1">显示</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pwd2">确认密码</label>
+          <div class="input-group">
+            <input id="pwd2" type="password" autocomplete="new-password" maxlength="256" />
+            <button class="toggle-eye" type="button" data-eye="pwd2">显示</button>
+          </div>
+        </div>
+        <button class="btn btn-block" type="submit" id="setup-btn">完成初始化</button>
+      </form>
+
+      <div class="alert" id="setup-alert" role="alert" aria-live="polite"></div>
+
+      <div class="login-foot">
+        <span>密码不会被保存或回显</span>
+        <span>完成后入口自动关闭</span>
+      </div>
+    </section>
+  </main>
+  <script src="/setup.js"></script>
+</body>
+</html>

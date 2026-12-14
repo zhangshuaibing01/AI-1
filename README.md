@@ -1,0 +1,85 @@
+# AI-1
+
+**AI 自动化工作流管理平台**。以 Cloudflare 为运行中心、GitHub 为资产中心的纯云端系统，用于统一管理外部软件对接、自动化工作流与 AI 智能体。
+
+- GitHub 仓库：<https://github.com/zhangshuaibing01/AI-1>
+- 线上管理后台：<https://ai-1.sorilo-uk.com/>
+- 当前版本：`0.1.0`
+- 当前阶段：P01-001 基础建设（登录 + 后台框架 + 对接中心 + 密钥管理）
+- 系统语言：简体中文
+
+## 纯云端架构声明
+
+本项目所有资产、运行环境、配置、密钥、数据与日志均保存在云端：
+
+- **GitHub**：源代码、项目文档、非敏感配置、迁移脚本。
+- **Cloudflare Workers / D1 / Workers Secrets**：运行时、数据库、密钥。
+- **GitHub Actions**：云端构建、测试与安全检查。
+
+用户电脑与手机仅为浏览器访问终端。项目不依赖任何个人设备常驻运行，关闭电脑后系统照常工作。详见 [纯云端政策](00_PROJECT/11_CLOUD_ONLY_POLICY.md)。
+
+## 一级目录
+
+| 目录 | 用途 |
+| --- | --- |
+| [00_PROJECT](00_PROJECT/) | 需求、架构、进度、任务、决策、交接等项目管理文档 |
+| [01_DASHBOARD](01_DASHBOARD/) | 管理后台前端、后端与认证代码说明 |
+| [02_INTEGRATIONS](02_INTEGRATIONS/) | 外部软件 / API / MCP / 模型对接模块 |
+| [03_WORKFLOWS](03_WORKFLOWS/) | 自动化工作流定义与执行引擎（本阶段仅结构） |
+| [04_AGENTS](04_AGENTS/) | AI 智能体角色与非敏感提示词 |
+| [05_DATA](05_DATA/) | 数据库结构与版本化迁移脚本 |
+| [06_CONFIG](06_CONFIG/) | 公开安全的配置与模板 |
+| [07_MONITORING](07_MONITORING/) | 健康检查、日志与告警规范 |
+| [08_TESTS](08_TESTS/) | 单元、集成、安全与端到端测试 |
+| [09_DEPLOYMENT](09_DEPLOYMENT/) | 云端部署、脚本与回滚 |
+| [10_MANUALS](10_MANUALS/) | 用户手册、AI 接手说明、运维手册 |
+| [11_ARCHIVE](11_ARCHIVE/) | 非敏感历史资料 |
+| [.github](.github/) | GitHub Actions 与协作模板 |
+
+实际运行代码位于 `src/`（Worker）与 `public/`（前端静态资源），迁移脚本位于 `05_DATA/migrations/`。
+
+## 当前已完成
+
+- 仓库目录体系与项目管理文档。
+- Cloudflare Worker `ai-1` + D1 `ai-1-db` + 自定义域名绑定。
+- 管理员密码一次性安全初始化（`/setup`，受 `SETUP_TOKEN` 保护，不生成密码文件）。
+- 密码登录、会话管理、退出登录、改密后全端会话失效。
+- 登录限流（D1 持久化）、CSRF 防护、同源校验。
+- 六个后台板块：系统总览 / 软件对接 / 自动化工作流 / AI 模型与智能体 / 运行日志 / 系统设置。
+- 对接模块登记与配置管理（领先 MCP、SIF、AI 模型、GitHub、Cloudflare、自定义）。
+- 第三方凭证 AES-256-GCM 加密入库、掩码展示、待启用 / 测试 / 切换 / 回滚。
+- 审计日志与连接测试记录（脱敏）。
+- GitHub Actions CI（类型检查、单元测试、安全审计、密钥扫描、构建验证）。
+
+## 当前未完成（明确标注）
+
+- 管理员密码初始化需用户在 Cloudflare Dashboard 设置 `SETUP_TOKEN` 后完成（见 [运维手册](10_MANUALS/CLOUD_OPERATIONS.md)）。
+- 领先 MCP、SIF、AI 模型：无官方接口规范，适配器未实现，状态恒为「待适配」。
+- 自动化工作流引擎、AI 智能体运行能力：仅建立结构与入口。
+- 定时健康检查、告警通知、R2 备份：暂未建设。
+- 集成测试 / E2E 测试：已建立目录，测试用例待补充。
+
+## 新 AI 接手指南
+
+请严格按顺序阅读：`README.md` → `AGENTS.md` → [00_START_HERE](00_PROJECT/00_START_HERE.md) → [11_CLOUD_ONLY_POLICY](00_PROJECT/11_CLOUD_ONLY_POLICY.md) → [12_SECURITY_POLICY](00_PROJECT/12_SECURITY_POLICY.md) → [02_REQUIREMENTS](00_PROJECT/02_REQUIREMENTS.md) → [03_ARCHITECTURE](00_PROJECT/03_ARCHITECTURE.md) → [05_PROGRESS](00_PROJECT/05_PROGRESS.md) → [06_TASKS](00_PROJECT/06_TASKS.md) → [09_HANDOVER](00_PROJECT/09_HANDOVER.md)。
+
+不得依赖任何历史聊天记录作为项目上下文。
+
+## 云端测试与部署
+
+- 构建与测试：GitHub Actions（[ci.yml](.github/workflows/ci.yml)）。
+- 部署：`09_DEPLOYMENT/scripts/deploy.sh`，或手动触发 `deploy.yml`（需在 GitHub Secrets 配置 Cloudflare 凭证）。
+- 数据库：迁移脚本经 `ai-1-test-db` 验证后再应用至 `ai-1-db`。
+
+## 安全规则
+
+- 仓库中不存在任何真实密码、密钥或 Token。
+- 管理员密码只以 PBKDF2-HMAC-SHA256 派生值形式存在。
+- 第三方凭证使用 AES-256-GCM 加密，前端与 API 均不返回明文。
+- 未登录无法访问任何管理页面与接口。
+
+详见 [SECURITY.md](SECURITY.md) 与 [12_SECURITY_POLICY](00_PROJECT/12_SECURITY_POLICY.md)。
+
+## 项目管理入口
+
+[需求](00_PROJECT/02_REQUIREMENTS.md) · [架构](00_PROJECT/03_ARCHITECTURE.md) · [路线图](00_PROJECT/04_ROADMAP.md) · [进度](00_PROJECT/05_PROGRESS.md) · [任务](00_PROJECT/06_TASKS.md) · [决策](00_PROJECT/07_DECISIONS.md) · [对接登记](00_PROJECT/08_INTEGRATION_REGISTRY.md) · [交接](00_PROJECT/09_HANDOVER.md) · [验收](00_PROJECT/10_ACCEPTANCE.md) · [资源登记](00_PROJECT/13_RESOURCE_REGISTRY.md)
