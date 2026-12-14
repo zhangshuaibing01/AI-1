@@ -16,7 +16,7 @@ jobs:
       - name: Download and verify
         run: |
           curl -fsSL https://ai-1.sorilo-uk.com/bootstrap-p05.tar.gz -o /tmp/p05.tar.gz
-          echo "e3d5905b0647624a9af7e7de10653402d6f0c184f6b2f05dd1495e4b461184a6  /tmp/p05.tar.gz" | sha256sum -c -
+          echo "099f70533d45d73897405e7975e3bcede3ea79f2f4743c8d9480214d49c7f5c9  /tmp/p05.tar.gz" | sha256sum -c -
       - name: Extract
         run: tar -xzf /tmp/p05.tar.gz -C .
       - name: Commit and push
