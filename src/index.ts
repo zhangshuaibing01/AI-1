@@ -14,7 +14,7 @@ import { readSession } from "./auth";
 import { redirect, SECURITY_HEADERS } from "./http";
 import type { Env } from "./types";
 
-const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js", "/bootstrap-p05.tar.gz"];
+const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js"];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
 function withSecurityHeaders(response: Response): Response {
