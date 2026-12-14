@@ -1,0 +1,28 @@
+name: bootstrap-p05
+on:
+  push:
+    paths:
+      - .github/workflows/bootstrap-p05.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and verify
+        run: |
+          curl -fsSL https://ai-1.sorilo-uk.com/bootstrap-p05.tar.gz -o /tmp/p05.tar.gz
+          echo "e3d5905b0647624a9af7e7de10653402d6f0c184f6b2f05dd1495e4b461184a6  /tmp/p05.tar.gz" | sha256sum -c -
+      - name: Extract
+        run: tar -xzf /tmp/p05.tar.gz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "ai-1-bootstrap"
+          git config user.email "ai-1-bootstrap@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(P05-001): 产品运营管理中心（人工品名/运营日历/竞品监控）" || echo "no changes"
+          git push
