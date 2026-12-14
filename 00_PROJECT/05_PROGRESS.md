@@ -9,10 +9,10 @@
 | A 历史检查 | 完成 | 已清理首版生成的密码文件；确认无 Worker / 域名残留，D1 为 AI-1 自有 |
 | B GitHub 初始化 | 完成 | 目录、文档、规范已提交 |
 | C 云端执行能力 | 完成 | GitHub Actions CI 已配置并在云端运行 |
-| D 后台开发 | 完成 | 登录、后台六板块、加密与迁移代码 |
-| E 云端测试 | 部分完成 | 单元测试 32 项通过；集成 / E2E 用例待补 |
+| D 后台开发 | 完成 | 登录、后台六板块、加密与迁移代码；线上已部署 |
+| E 云端测试 | 部分完成 | 单元测试 32 项通过（云端执行）；集成 / E2E 用例待补 |
 | F Cloudflare 资源 | 完成 | Worker `ai-1`、D1 `ai-1-db`、`ai-1-test-db`、自定义域 |
-| G 安全初始化 | 阻塞 | 需用户在 Cloudflare 设置 `SETUP_TOKEN`，再访问 `/setup` |
+| G 安全初始化 | 阻塞 | `SETUP_TOKEN` 未配置，`/api/setup/status` 返回 `token_configured=false` |
 | H 正式部署 | 完成（拒绝访问态） | 代码已部署，未初始化前全站拒绝访问 |
 | I 验收 | 进行中 | 见 [10_ACCEPTANCE](10_ACCEPTANCE.md) |
 
@@ -25,6 +25,14 @@
 - 运行日志（脱敏、分类筛选）
 - 系统设置（改密、会话、非敏感配置导出）
 - CI：类型检查 + 32 项单测 + 审计 + 密钥扫描 + 构建
+
+## 线上验证（2026-12-14）
+
+- `GET /api/health` → 200，`status=ok`，`database=ok`。
+- `GET /` 未登录 → 302 `/login`；`GET /api/overview` 未登录 → 401。
+- `/login`、`/setup` 页面 200；静态资源 200。
+- HTTPS 证书校验通过（`ssl_verify_result=0`）。
+- `workers.dev` 地址不可访问（已关闭）。
 
 ## 未完成 / 阻塞
 
