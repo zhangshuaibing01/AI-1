@@ -1,0 +1,33 @@
+name: Bootstrap repository
+
+# 一次性引导工作流：从云端构建产物初始化仓库内容，完成后删除。
+on:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  seed:
+    if: github.repository == 'zhangshuaibing01/AI-1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载云端构建产物并校验
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/bootstrap.tar.gz \
+            "https://ai-1-bootstrap.zhangshuaibing01.workers.dev/bootstrap.tar.gz"
+          echo "3490e8b995a1240072216f8ce483b1189c4e2fc111768f2e4a89c66fb8a33225  /tmp/bootstrap.tar.gz" | sha256sum -c -
+
+      - name: 解包（跳过工作流文件）并提交
+        run: |
+          set -euo pipefail
+          tar -xzf /tmp/bootstrap.tar.gz -C . --exclude='.github/workflows/*'
+          rm -f .github/workflows/bootstrap.yml
+          git config user.name "ai-1-bootstrap"
+          git config user.email "ai-1-bootstrap@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(P01-001): 初始化仓库结构、代码与项目管理文档" || echo "no changes"
+          git push origin HEAD:main
