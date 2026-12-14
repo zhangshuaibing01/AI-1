@@ -197,11 +197,11 @@ async function upsertListing(env: Env, storeId: string, row: ListingRow, ts: str
     parentId = await productId(INTEGRATION_KEY, storeId, pKey);
     await env.DB
       .prepare(
-        `INSERT INTO product_catalog (id, integration_key, store_id, record_key, node_type, parent_asin, asin, sku, fnsku, parent_id, upstream_id, is_active, first_seen_at, last_seen_at)
-         VALUES (?, ?, ?, ?, 'parent', ?, ?, NULL, NULL, NULL, NULL, 1, ?, ?)
+        `INSERT INTO product_catalog (id, integration_key, store_id, record_key, node_type, parent_asin, asin, sku, fnsku, parent_id, upstream_id, is_synthetic, is_active, first_seen_at, last_seen_at)
+         VALUES (?, ?, ?, ?, 'parent', ?, ?, NULL, NULL, NULL, NULL, 1, 1, ?, ?)
          ON CONFLICT (integration_key, store_id, record_key) DO UPDATE SET
            node_type = 'parent', parent_asin = excluded.parent_asin, asin = excluded.asin,
-           sku = NULL, fnsku = NULL, is_active = 1, last_seen_at = excluded.last_seen_at`
+           sku = NULL, fnsku = NULL, is_synthetic = 1, is_active = 1, last_seen_at = excluded.last_seen_at`
       )
       .bind(parentId, INTEGRATION_KEY, storeId, pKey, parentAsin, parentAsin, ts, ts)
       .run();
@@ -209,8 +209,8 @@ async function upsertListing(env: Env, storeId: string, row: ListingRow, ts: str
 
   await env.DB
     .prepare(
-      `INSERT INTO product_catalog (id, integration_key, store_id, record_key, node_type, parent_asin, asin, sku, fnsku, parent_id, upstream_id, is_active, first_seen_at, last_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `INSERT INTO product_catalog (id, integration_key, store_id, record_key, node_type, parent_asin, asin, sku, fnsku, parent_id, upstream_id, is_synthetic, is_active, first_seen_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)
        ON CONFLICT (integration_key, store_id, record_key) DO UPDATE SET
          node_type = excluded.node_type,
          parent_asin = excluded.parent_asin,
@@ -219,6 +219,7 @@ async function upsertListing(env: Env, storeId: string, row: ListingRow, ts: str
          fnsku = excluded.fnsku,
          parent_id = excluded.parent_id,
          upstream_id = excluded.upstream_id,
+         is_synthetic = 0,
          is_active = 1,
          last_seen_at = excluded.last_seen_at`
     )
