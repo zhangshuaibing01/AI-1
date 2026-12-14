@@ -15,7 +15,7 @@ jobs:
       - name: Download and verify
         run: |
           curl -fsSL https://ai-1.sorilo-uk.com/bootstrap-p05.tar.gz -o /tmp/p05.tar.gz
-          echo "099f70533d45d73897405e7975e3bcede3ea79f2f4743c8d9480214d49c7f5c9  /tmp/p05.tar.gz" | sha256sum -c -
+          echo "d446b5984ab2c2e81ffb4b533652bc19e05284974ab9e2fb1ef7b955ffbffff4  /tmp/p05.tar.gz" | sha256sum -c -
       - name: Extract
         run: tar -xzf /tmp/p05.tar.gz -C .
       - name: Commit and push
@@ -23,6 +23,5 @@ jobs:
           git config user.name "ai-1-bootstrap"
           git config user.email "ai-1-bootstrap@users.noreply.github.com"
           git add -A
-          git diff --cached --stat | tail -5
           git commit -m "feat(P05-001): 产品运营管理中心（人工品名/运营日历/竞品监控）" || echo "no changes"
           if ! git push origin HEAD:main 2>/tmp/pusherr; then echo "::error::$(tr '\n' ' ' </tmp/pusherr | head -c 800)"; exit 1; fi
