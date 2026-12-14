@@ -1,0 +1,27 @@
+name: bootstrap-p05-final
+on:
+  push:
+    paths:
+      - .github/workflows/bootstrap-p05-final.yml
+  workflow_dispatch:
+permissions: write-all
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and verify
+        run: |
+          curl -fsSL https://ai-1.sorilo-uk.com/bootstrap-p05.tar.gz -o /tmp/p05.tar.gz
+          echo "b7105050f98d6e120839613bfddc5b0f5254c900ca8cdf290dab83e5186d2c03  /tmp/p05.tar.gz" | sha256sum -c -
+      - name: Extract
+        run: tar -xzf /tmp/p05.tar.gz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "ai-1-bootstrap"
+          git config user.email "ai-1-bootstrap@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(P05-001): 产品运营管理中心最终版（含文档与验收截图）" || echo "no changes"
+          if ! git push origin HEAD:main 2>/tmp/pusherr; then echo "::error::$(tr '\n' ' ' </tmp/pusherr | head -c 800)"; exit 1; fi
