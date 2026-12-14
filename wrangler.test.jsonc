@@ -1,0 +1,16 @@
+{
+  // 仅用于测试库迁移与本地验证，不用于生产部署
+  "name": "ai-1-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ai-1-test-db",
+      "database_id": "7da56dbc-a860-469b-811a-6476656a1843",
+      "migrations_dir": "05_DATA/migrations"
+    }
+  ]
+}

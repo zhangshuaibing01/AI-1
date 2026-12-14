@@ -1,0 +1,116 @@
+name: Deploy (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "部署目标"
+        required: true
+        default: "production"
+        type: choice
+        options:
+          - production
+      confirm_sha:
+        description: "确认部署的提交 SHA（必填，需与当前提交一致）"
+        required: true
+        type: string
+
+# 最小权限：只读取仓库
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: 部署前置检查
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验输入的 SHA 与当前提交一致
+        run: |
+          if [ "${{ inputs.confirm_sha }}" != "${{ github.sha }}" ]; then
+            echo "输入的 SHA 与当前提交不一致，终止部署"
+            exit 1
+          fi
+      - name: 校验 Cloudflare 凭证是否存在
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "缺少 CLOUDFLARE_API_TOKEN 或 CLOUDFLARE_ACCOUNT_ID，部署未配置完成"
+            exit 1
+          fi
+          echo "凭证存在（不输出内容）"
+
+  test:
+    name: 云端测试
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    name: 迁移与部署
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+
+      - name: 校验 D1 数据库归属（ai-1-db）
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler d1 info ai-1-db
+
+      - name: 测试库迁移
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler d1 migrations apply ai-1-test-db --remote -c wrangler.test.jsonc
+
+      - name: 生产库迁移
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler d1 migrations apply ai-1-db --remote
+
+      - name: 部署 Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler deploy
+
+      - name: 健康检查
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" https://ai-1.sorilo-uk.com/api/health || true)
+            if [ "$code" = "200" ]; then echo "健康检查通过"; exit 0; fi
+            echo "等待服务就绪 ($i/10, $code)"; sleep 6
+          done
+          echo "健康检查失败"; exit 1
+
+      - name: 输出非敏感版本信息
+        run: |
+          echo "部署提交: ${{ github.sha }}"
+          echo "部署时间: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "目标环境: ${{ inputs.target }}"
