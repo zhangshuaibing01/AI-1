@@ -95,3 +95,12 @@
 ## 项目管理入口
 
 [需求](00_PROJECT/02_REQUIREMENTS.md) · [架构](00_PROJECT/03_ARCHITECTURE.md) · [路线图](00_PROJECT/04_ROADMAP.md) · [进度](00_PROJECT/05_PROGRESS.md) · [任务](00_PROJECT/06_TASKS.md) · [决策](00_PROJECT/07_DECISIONS.md) · [对接登记](00_PROJECT/08_INTEGRATION_REGISTRY.md) · [交接](00_PROJECT/09_HANDOVER.md) · [验收](00_PROJECT/10_ACCEPTANCE.md) · [资源登记](00_PROJECT/13_RESOURCE_REGISTRY.md)
+
+## AI 智能账号与 MCP 网关（P03-001）
+
+AI-1 同时是 MCP 客户端与 MCP 服务端：
+
+- 对外网关：`https://ai-1.sorilo-uk.com/mcp`（Streamable HTTP），使用独立连接令牌鉴权。
+- AI 业务权限只有 `Read` / `Write` 两个开关，不按业务类别细分，也不逐个授权工具。
+- 外部 AI 不保存领星密钥，统一由 AI-1 在服务端解密并转发。
+- 管理入口：后台「AI 智能账号」（`/ai`）。详见 [AI 账号接入](02_INTEGRATIONS/ai-accounts/README.md) 与 [MCP 网关](02_INTEGRATIONS/mcp-gateway/README.md)。

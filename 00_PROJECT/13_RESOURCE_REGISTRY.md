@@ -27,3 +27,9 @@
 | --- | --- |
 | 仓库 | `zhangshuaibing01/AI-1`（公开） |
 | Actions | `.github/workflows/ci.yml`、`deploy.yml` |
+
+## P03-001 新增
+
+- D1 表：`ai_accounts`、`ai_tokens`、`mcp_tool_registry`、`mcp_call_logs`（迁移 0004）。
+- Worker 路由：`/mcp`（公开但需 AI 令牌）、`/ai`（需管理员会话）、`/api/ai/*`。
+- 未新增 Cloudflare 变量、Secrets、付费资源。

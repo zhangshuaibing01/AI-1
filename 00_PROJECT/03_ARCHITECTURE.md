@@ -92,3 +92,22 @@ POST /api/auth/login
 ### 6.5 命名与迁移
 - 模块 ID 保持 `int-leading-mcp` 不变（无损），`key` 由 `leading-mcp` 迁移为 `lingxing-mcp`，显示名统一为「领星 MCP」。
 - 迁移脚本 `05_DATA/migrations/0003_mcp_lingxing.sql` 先测试库、再生产库执行。
+
+## 七、AI 账号与 MCP 网关架构（P03-001）
+
+```
+外部 AI（豆包 / DeepSeek / 其他）
+  → POST /mcp（Bearer 令牌）
+  → 身份与状态校验（ai_accounts / ai_tokens）
+  → 工具白名单与 Read/Write 判定（mcp_tool_registry）
+  → 限流（request_limits，跨实例）
+  → 上游转发（领星 MCP，服务端内存解密凭证）
+  → 审计（mcp_call_logs）
+  → 标准 MCP 响应
+```
+
+- 入口：`src/gateway.ts`；数据：`src/ai-db.ts`；管理 API：`src/ai-api.ts`；界面：`public/ai.html` + `ai.js`。
+- 工具命名 `lingxing_<tool>`；`action` 为 mixed（执行任何业务工具都可能改变状态），必须 Write。
+- 上游失败分两类：传输/HTTP 失败返回 `-32006`；工具结果内 `code=102` 判为上游认证失败返回 `-32007`。
+- 凭证：仅使用 `integration_credentials` 中当前生效的加密凭证，运行时解密；不缓存明文。
+- 迁移：`05_DATA/migrations/0004_ai_gateway.sql`（账号、令牌、工具注册、调用日志）。

@@ -54,3 +54,13 @@
 - 数据库：`0003_mcp_lingxing.sql`（模块正名、凭证扩展列、`integration_mcp_profiles`、`request_limits`）已在测试库与生产库执行。
 - 真实验证：对 `openmcp.lingxing.com` 实测 initialize 200 / initialized 202 / tools/list 返回 4 个网关工具 / 错误密钥命中 `code=102` 判定认证失败。
 - 待用户事项：在 AI-1 后台录入真实领星 MCP 密钥，完成场景一 / 二 / 五的最终真实连接验收。
+
+## P03-001 AI 账号接入与统一 MCP 网关（2026-12-14）
+
+- 新增 `POST /mcp` 远程 MCP 服务：initialize / initialized / ping / tools/list（游标分页）/ tools/call，Bearer 令牌鉴权。
+- 新增 AI 账号中心：账号、令牌（仅存哈希、90 天、可撤销）、Read/Write 开关、状态机、调用审计。
+- 新增工具注册表与分类：read / write / mixed / unknown，未确认行为不开放；`action` 判为 mixed。
+- 新增管理 API 与独立页面 `/ai`；导航「AI 智能账号」。
+- 本地实测：无权限 tools/list 为空；开 Read 返回 3 个只读工具；`lingxing_action` 无 Write 被拒；坏令牌 401；上游未连接返回 -32006；QPS 1/秒限流生效。
+- 生产部署：Worker 版本 `d05403bd-7d36-4751-bb3e-205c7735bf7a`；`/mcp` 无令牌 401；领星 MCP 仍为 connected。
+- 待用户：豆包自定义连接器绑定 AI-1 令牌并完成真实数据查询。
