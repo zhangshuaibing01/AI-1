@@ -60,6 +60,7 @@ const PLATFORMS = [
 
 const STATUS_LABELS: Record<string, string> = {
   pending_authorization: "待用户授权",
+  authorized: "已授权，待连接",
   mcp_connected: "MCP 已连接",
   data_verified: "真实数据调用已验证",
   expired: "授权过期",
@@ -208,7 +209,7 @@ export async function handleAiApi(request: Request, env: Env, url: URL): Promise
       }
       const issued = await aiDb.issueAiToken(env.DB, env, id);
       await aiDb.updateAiAccount(env.DB, id, {
-        status: account.status === "pending_authorization" ? "mcp_connected" : account.status,
+        status: account.status === "data_verified" ? account.status : "authorized",
         authorized_at: account.authorized_at ?? new Date().toISOString()
       });
       return ok({

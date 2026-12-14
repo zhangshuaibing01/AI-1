@@ -88,13 +88,13 @@
 
 <div class="modal-mask" id="token-mask" hidden>
   <div class="modal">
-    <div class="modal-head"><h3>连接令牌（仅显示一次）</h3><button class="icon-btn" id="token-close">✕</button></div>
-    <div class="modal-body">
+    <header><h3>连接令牌（仅显示一次）</h3><button class="close" id="token-close" aria-label="关闭">×</button></header>
+    <div class="body">
       <p class="hint">请立即复制并填入豆包自定义连接器；AI-1 只保存哈希，无法再次查看明文。</p>
       <pre class="code" id="token-text"></pre>
       <div id="token-config"></div>
     </div>
-    <div class="modal-foot"><button class="btn" id="token-copy">复制令牌</button><button class="btn btn-ghost" id="token-done">我已保存</button></div>
+    <div class="foot"><button class="btn" id="token-copy">复制令牌</button><button class="btn btn-ghost" id="token-done">我已保存</button></div>
   </div>
 </div>
 

@@ -310,7 +310,7 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
   /* 初始化 */
   if (methodName === "initialize") {
     await aiDb.updateAiAccount(env.DB, account.id, {
-      status: account.status === "pending_authorization" ? "mcp_connected" : account.status,
+      status: ["pending_authorization", "authorized"].includes(account.status) ? "mcp_connected" : account.status,
       authorized_at: account.authorized_at ?? new Date().toISOString()
     });
     return jsonResponse(

@@ -190,7 +190,9 @@
           '<div class="kv"><b>请求头</b><span class="mono">Authorization: ' + esc(d.connect.headers.Authorization) + "</span></div>" +
           '<div class="kv"><b>到期时间</b><span>' + fmt(d.expires_at) + "</span></div>" +
           '<p class="hint" style="margin-top:8px">' + esc(d.warning) + "</p>";
-        document.getElementById("token-mask").hidden = false;
+        var mask = document.getElementById("token-mask");
+        mask.hidden = false;
+        mask.classList.add("show");
         loadAccounts();
         loadOverview();
       })
@@ -257,11 +259,18 @@
     var text = document.getElementById("token-text").textContent;
     if (navigator.clipboard) navigator.clipboard.writeText(text);
   });
-  document.getElementById("token-close").addEventListener("click", function () {
-    document.getElementById("token-mask").hidden = true;
+  function hideTokenModal() {
+    var mask = document.getElementById("token-mask");
+    mask.classList.remove("show");
+    mask.hidden = true;
+  }
+  document.getElementById("token-close").addEventListener("click", hideTokenModal);
+  document.getElementById("token-done").addEventListener("click", hideTokenModal);
+  document.getElementById("token-mask").addEventListener("click", function (ev) {
+    if (ev.target === this) hideTokenModal();
   });
-  document.getElementById("token-done").addEventListener("click", function () {
-    document.getElementById("token-mask").hidden = true;
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") hideTokenModal();
   });
   document.getElementById("logout").addEventListener("click", function () {
     api("/api/auth/logout", { method: "POST" }).then(function () { location.href = "/login"; }).catch(function () { location.href = "/login"; });
