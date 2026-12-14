@@ -36,6 +36,8 @@
 - HTTPS 证书校验通过（`ssl_verify_result=0`）。
 - `workers.dev` 地址不可访问（已关闭）。
 
+> 执行报告：[14_EXECUTION_REPORT](14_EXECUTION_REPORT.md)
+
 ## 未完成 / 阻塞
 
 - **阻塞**：`SETUP_TOKEN` 未设置，管理员密码未初始化，后台不可登录。
