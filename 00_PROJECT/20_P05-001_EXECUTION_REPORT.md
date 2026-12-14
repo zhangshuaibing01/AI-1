@@ -19,11 +19,11 @@
 | 仓库 | `zhangshuaibing01/AI-1`，main |
 | P05 功能提交 | `5c109fe0111488cdbc284823ef0a26b10188e332` |
 | 移除一次性工作流 | `a0fc689c0abbe37c643f5c896e7d5f7752978ebf` |
-| 最终代码 / 文档提交 | `PENDING_CODE_SHA` |
-| CI 运行（代码通过） | PENDING_CI_URL |
-| Worker 生产版本 | `ccecd0a9-6a1b-4413-a541-fd9097ee0b64` |
+| 最终代码提交 | `b855a221a629941b9936fde0b39fd53d6e820629` |
+| CI 运行（代码通过） | https://github.com/zhangshuaibing01/AI-1/actions/runs/49360126306 |
+| Worker 生产版本 | `5c995aaa-607d-4c0a-867c-93a1f5577e9a` |
 | 自定义域 | `https://ai-1.sorilo-uk.com` |
-| 部署源码 | 最终提交 `PENDING_CODE_SHA`（Worker 无构建产物差异） |
+| 部署源码 | 代码提交 `b855a221a629941b9936fde0b39fd53d6e820629`（Worker 无构建产物差异；本报告为随后文档提交） |
 
 说明：临时入场包与 `/bootstrap-p05.tar.gz` 公开前缀已在最终部署前删除；一次性 `bootstrap-p05.yml` 已删除，未保留在仓库。
 
@@ -143,7 +143,7 @@
 | --- | --- |
 | `npx tsc --noEmit` | 通过 |
 | `npx vitest run` | 88 / 88 通过（7 个文件） |
-| GitHub Actions | PENDING_CI_RESULT |
+| GitHub Actions | 通过（run #32，31 秒，88 项测试） |
 | 人工品名 | 父 / 子编辑、刷新保留、搜索、重复品名通过 |
 | 日历 | 四视图、跨月 / 跨年、多日条、筛选、时区、计划 / 实际分离通过 |
 | 库存 | 正常、零库存、零销量、缺数据、7/14/30、父体汇总通过 |
