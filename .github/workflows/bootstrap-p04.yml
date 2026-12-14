@@ -1,0 +1,28 @@
+name: bootstrap-p04
+on:
+  push:
+    paths:
+      - .github/workflows/bootstrap-p04.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and verify
+        run: |
+          curl -fsSL https://ai-1.sorilo-uk.com/bootstrap-p04.tar.gz -o /tmp/p04.tar.gz
+          echo "18018ec8e8cbff1e0d436d3691daf7c4363bfd2740cbd3f58ef725dfb5020245  /tmp/p04.tar.gz" | sha256sum -c -
+      - name: Extract
+        run: tar -xzf /tmp/p04.tar.gz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "ai-1-bootstrap"
+          git config user.email "ai-1-bootstrap@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(P04-001): 多店铺产品资料库与父子 ASIN 管理" || echo "no changes"
+          git push
