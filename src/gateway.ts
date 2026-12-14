@@ -18,7 +18,7 @@ import { callInternalTool, getInternalTool, internalToolsFor } from "./operation
 import type { Env } from "./types";
 
 const SERVER_NAME = "AI-1 Business Center";
-const SERVER_VERSION = "0.3.0";
+const SERVER_VERSION = "0.5.0";
 const PROTOCOL_VERSION = "2025-06-18";
 const MAX_BODY_BYTES = 256 * 1024;
 const UPSTREAM_TIMEOUT_MS = 12_000;

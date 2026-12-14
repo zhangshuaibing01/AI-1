@@ -6,9 +6,6 @@ import * as ops from "./operations";
 import * as products from "./products";
 import type { Env } from "./types";
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export async function runDailySync(env: Env): Promise<{ ran: boolean; stores: number; competitors: number; reason?: string }> {
   const settings = await ops.getAutoSyncSettings(env);
@@ -18,50 +15,63 @@ export async function runDailySync(env: Env): Promise<{ ran: boolean; stores: nu
   }
   const jobId = `osj_${Date.now().toString(36)}`;
   const started = ops.nowIso();
-  await env.DB.prepare("INSERT INTO operation_sync_jobs (id, job_type, store_id, status, total, processed, started_at) VALUES (?, 'daily', NULL, 'running', 0, 0, ?)")
-    .bind(jobId, started).run();
-  let storesDone = 0;
+  // 每次只处理一个 50 行批次，避免超出 Worker 单次执行限制；下次从断点继续。
+  const BATCH = 50;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE operation_sync_jobs SET status='failed', error='interrupted-before-next-run', finished_at=? WHERE status='running'").bind(started),
+    env.DB.prepare("INSERT INTO operation_sync_jobs (id, job_type, store_id, status, total, processed, started_at) VALUES (?, 'daily_batch', NULL, 'running', 0, 0, ?)").bind(jobId, started)
+  ]);
   try {
-    const { results } = await env.DB
-      .prepare("SELECT store_id, product_count, last_synced_at FROM product_stores WHERE integration_key=? ORDER BY COALESCE(last_synced_at,'') ASC LIMIT 2")
-      .bind(products.INTEGRATION_KEY)
-      .all<{ store_id: string; product_count: number; last_synced_at: string | null }>();
-    for (const store of results ?? []) {
-      let offset = 0;
-      let job = await products.startSync(env, store.store_id);
-      for (let page = 0; page < 80; page += 1) {
-        const progress = await products.syncBatch(env, store.store_id, offset, job);
-        offset = progress.offset;
-        if (progress.done) break;
-        await sleep(1100);
-      }
-      storesDone += 1;
-      await refreshStoreForecasts(env, store.store_id);
+    let storeId = await ops.getSetting(env, "auto_sync_store");
+    let offset = Number(await ops.getSetting(env, "auto_sync_offset") || "0") || 0;
+    let productJob = await ops.getSetting(env, "auto_sync_job");
+    if (!storeId || !productJob) {
+      const store = await env.DB
+        .prepare("SELECT store_id FROM product_stores WHERE integration_key=? ORDER BY COALESCE(last_synced_at,'') ASC LIMIT 1")
+        .bind(products.INTEGRATION_KEY)
+        .first<{ store_id: string }>();
+      if (!store) throw new Error("NO_STORE");
+      storeId = store.store_id;
+      offset = 0;
+      productJob = "";
     }
+    const storeRow = await env.DB.prepare("SELECT product_count FROM product_stores WHERE integration_key=? AND store_id=?")
+      .bind(products.INTEGRATION_KEY, storeId).first<{ product_count: number }>();
+    if (!productJob) productJob = await products.startSync(env, storeId);
+    const progress = await products.syncBatch(env, storeId, offset, productJob, BATCH);
+    const done = progress.done;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_store',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(done ? "" : storeId, ops.nowIso()),
+      env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_offset',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(done ? "0" : String(progress.offset), ops.nowIso()),
+      env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_job',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(done ? "" : productJob, ops.nowIso())
+    ]);
+    await refreshStoreForecasts(env, storeId, 20);
     const comp = await ops.syncAllCompetitors(env);
     const finished = ops.nowIso();
+    const next = done ? "next-store" : `offset=${progress.offset}`;
+    const summary = `ok: store=${storeId} processed=${progress.processed}/${progress.total} ${next}, competitors=${comp.ok}/${comp.total}`;
     await env.DB.batch([
-      env.DB.prepare("UPDATE operation_sync_jobs SET status='completed', total=?, processed=?, finished_at=? WHERE id=?").bind(storesDone, storesDone, finished, jobId),
+      env.DB.prepare("UPDATE operation_sync_jobs SET status='completed', store_id=?, total=?, processed=?, finished_at=?, error=NULL WHERE id=?")
+        .bind(storeId, progress.total || storeRow?.product_count || 0, progress.processed, finished, jobId),
       env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_last_run',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(finished, finished),
-      env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_last_result',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(`ok: stores=${storesDone}, competitors=${comp.ok}/${comp.total}`, finished)
+      env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_last_result',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(summary.slice(0, 300), finished)
     ]);
-    return { ran: true, stores: storesDone, competitors: comp.ok };
+    return { ran: true, stores: 1, competitors: comp.ok };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "DAILY_SYNC_FAILED";
     await env.DB.prepare("UPDATE operation_sync_jobs SET status='failed', error=?, finished_at=? WHERE id=?").bind(msg.slice(0, 300), ops.nowIso(), jobId).run();
     await ops.setSetting(env, "auto_sync_last_result", `failed: ${msg}`.slice(0, 300));
-    return { ran: false, stores: storesDone, competitors: 0, reason: msg };
+    return { ran: false, stores: 0, competitors: 0, reason: msg };
   }
 }
-
-async function refreshStoreForecasts(env: Env, storeId: string): Promise<void> {
+async function refreshStoreForecasts(env: Env, storeId: string, limit = 80): Promise<void> {
   const { results } = await env.DB
     .prepare(
       `SELECT s.product_id FROM product_inventory_snapshots s
        WHERE s.store_id=? AND s.business_date=(SELECT MAX(business_date) FROM product_inventory_snapshots x WHERE x.product_id=s.product_id)
-       ORDER BY s.available_qty DESC LIMIT 80`
+       ORDER BY s.available_qty DESC LIMIT ?`
     )
-    .bind(storeId)
+    .bind(storeId, limit)
     .all<{ product_id: string }>();
   for (const row of results ?? []) {
     try {

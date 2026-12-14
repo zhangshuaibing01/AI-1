@@ -215,15 +215,18 @@
     document.getElementById("comp-history-title").textContent = "竞品历史 · " + (name || "");
     document.getElementById("comp-history-body").innerHTML = '<div class="muted">加载中…</div>';
     document.getElementById("comp-history-mask").classList.add("show");
-    api("/api/operations/competitors/" + encodeURIComponent(id) + "/history?days=90").then(function (d) {
-      var h = d.history, price = h.price || [], rating = h.rating || [], acts = h.activities || [];
+    api("/api/operations/competitors/" + encodeURIComponent(id) + "/history?days=90&product_id=" + encodeURIComponent(productId)).then(function (d) {
+      var h = d.history, price = h.price || [], own = h.own_price || [], rating = h.rating || [], acts = h.activities || [];
       var svg = "";
-      if (price.length) {
-        var max = Math.max.apply(null, price.map(function (p) { return Number(p.price) || 0; }).concat([1]));
-        var min = Math.min.apply(null, price.map(function (p) { return Number(p.price) || max; }));
+      if (price.length || own.length) {
+        var all = price.map(function (p) { return Number(p.price) || 0; }).concat(own.map(function (p) { return Number(p.price) || 0; })).concat([1]);
+        var max = Math.max.apply(null, all);
+        var min = Math.min.apply(null, all);
         var span = max - min || 1;
-        var pts = price.map(function (p, i) { var x = 20 + i * (560 / Math.max(1, price.length - 1)); var y = 130 - ((Number(p.price) - min) / span) * 100; return x + "," + y; }).join(" ");
-        svg = '<svg class="chart" viewBox="0 0 600 160"><polyline points="' + pts + '" fill="none" stroke="#be185d" stroke-width="2"></polyline></svg>';
+        var line = function (arr, color) {
+          return arr.length ? '<polyline points="' + arr.map(function (p, i) { var x = 20 + i * (560 / Math.max(1, arr.length - 1)); var y = 130 - ((Number(p.price) - min) / span) * 100; return x + "," + y; }).join(" ") + '" fill="none" stroke="' + color + '" stroke-width="2"></polyline>' : "";
+        };
+        svg = '<svg class="chart" viewBox="0 0 600 160">' + line(own, "#2563eb") + line(price, "#be185d") + '</svg><div class="muted"><span style="color:#2563eb">■ 自身售价</span>　<span style="color:#be185d">■ 竞品售价</span></div>';
       }
       var latestRating = rating.length ? rating[rating.length - 1] : null;
       document.getElementById("comp-history-body").innerHTML =

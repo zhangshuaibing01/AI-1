@@ -151,3 +151,41 @@ POST /api/auth/login
 ### 7.5 同步与标签保护
 
 `startSync` 建任务 → 前端分批 `syncBatch`（每批 200 行）→ `finalizeSync` 将 `last_seen_at < started_at` 的记录置 `is_active=0`、清理无子父节点、重算计数。标签表独立于产品同步，产品 ID 稳定，故重同步不丢失标签；同步失败仅记录错误，不删除旧数据。
+
+## 八、产品运营管理中心架构（P05-001）
+
+### 8.1 数据层
+
+迁移 `0008_operations_center.sql` 在现有 `product_catalog` 上增加 `display_name`，并新增 15 张表：
+
+| 表 | 用途 |
+| --- | --- |
+| `product_calendar_events` | 统一运营活动事件（计划 / 实际来源、类型、起止、状态） |
+| `product_price_plans` | 人工价格计划（价格类型、币种、起止、状态） |
+| `product_price_observations` | 实际售价快照，唯一键 `product_id + business_date + price_type + source` |
+| `product_operation_logs` / `_revisions` | 运营日志与修订历史 |
+| `product_inventory_snapshots` | 可售 / 预留 / 入库 / 不可售、7/14/30 销量、日均、评分、评论、价格快照 |
+| `product_inventory_forecasts` | 库存预测结果（周期、日均、可售、天数、预计日期、依据） |
+| `competitors` | 站点 + ASIN 全局竞品档案，唯一键 `marketplace + asin` |
+| `product_competitor_links` | 自有产品与竞品多对多关联，唯一键 `product_id + competitor_id` |
+| `competitor_price_snapshots` / `_rating_snapshots` / `_activity_records` | 竞品价格、评分、活动历史 |
+| `keyword_observations` | 自身 / 竞品关键词每日观察扩展结构（待接入） |
+| `operation_sync_jobs` / `operation_settings` | 运营同步任务与自动同步设置 |
+
+### 8.2 服务层
+
+- `src/operations.ts`：品名、日历、价格计划、日志、库存采集与预测、竞品档案 / 关联 / 同步、设置与任务。
+- `src/operations-api.ts`：管理员会话 API，统一 CSRF / 同源 / 权限校验。
+- `src/operations-mcp.ts`：18 个 `ai1_*` 内部工具；`gateway.ts` 在 `tools/list` 追加并按 Read / Write 过滤，`tools/call` 强制审计与 60 次 / 分限流。
+- `src/operations-sync.ts`：每日任务，默认关闭；每次取最久未同步的 2 个店铺，分批 200 行、1.1s 间隔，刷新预测后同步竞品，失败保留历史。
+
+### 8.3 前端
+
+- `public/products.*`：品名首列、直接编辑、四字段搜索、标签筛选、产品运营入口。
+- `public/product.*`：产品档案 / 运营日历 / 运营日志 / 库存情况 / 竞品监控五个共享上下文的标签页。
+- `public/calendar.*`：年 / 月 / 周 / 日四种渲染器，跨周分段 lane，事件与价格计划弹窗，店铺 / 标签 / 类型 / 产品 / 竞品筛选。
+
+### 8.4 数据性质与时间
+
+- `Plan`：人工活动、价格计划；`Actual`：运营日志、实际售价、库存快照；`Forecast`：预测；`Competitor`：竞品观察。
+- 云端时间戳统一 UTC；业务日期按 `business_date` 保存，展示使用对应业务时区；计划结束不自动等于已完成。

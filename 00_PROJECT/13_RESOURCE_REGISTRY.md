@@ -33,3 +33,15 @@
 - D1 表：`ai_accounts`、`ai_tokens`、`mcp_tool_registry`、`mcp_call_logs`（迁移 0004）。
 - Worker 路由：`/mcp`（公开但需 AI 令牌）、`/ai`（需管理员会话）、`/api/ai/*`。
 - 未新增 Cloudflare 变量、Secrets、付费资源。
+
+## P05-001 新增 / 变化
+
+| 资源 | 变化 |
+| --- | --- |
+| D1 `ai-1-db` / `ai-1-test-db` | 应用迁移 0008，新增 15 表 + `product_catalog.display_name`；未新增数据库实例 |
+| Worker `ai-1` | 新增 `/product`、`/calendar` 页面与 `/api/operations/*`；新增 Cron `15 1 * * *`（默认关闭业务执行） |
+| Worker 版本 | P05 最终 `ccecd0a9-6a1b-4413-a541-fd9097ee0b64` |
+| 自定义域 | 仍为 `ai-1.sorilo-uk.com`，未新增域名 |
+| Secrets | 未新增；沿用 `SESSION_SECRET` / `CREDENTIAL_MASTER_KEY` |
+| 付费资源 | 未新增、未购买 |
+| 1122 等其他项目 | 未修改、未绑定、未迁移 |

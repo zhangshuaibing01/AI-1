@@ -54,3 +54,14 @@
 - 排查顺序：先看 `product_stores.sync_status/last_error`，再看 `product_sync_jobs`，最后核对上游 `erp_listing` 的 `total`。
 - 注意：`erp_listing` 只返回 MSKU 级可售 Listing，没有独立父体记录；`parent_asin` 为空是关系缺失，不是独立产品。
 - 未做：利润、广告、销售、库存等指标；不要在本模块擅自扩展字段。
+
+## P05-001 交接（2026-12-14）
+
+- 代码：`src/operations.ts`、`operations-api.ts`、`operations-mcp.ts`、`operations-sync.ts`；前端 `public/products.*`、`product.*`、`calendar.*`；迁移 `0008_operations_center.sql`。
+- 页面：`/products`（品名 / 搜索 / 产品入口）、`/product?id=pc_...`（五标签运营页）、`/calendar`（年 / 月 / 周 / 日）。
+- API：`/api/operations/*`，管理员会话 + CSRF；MCP 内部工具经 `/mcp` 统一鉴权。
+- 生产数据：28 店铺 / 1980 产品；3 个真实店铺已同步 551 库存快照、837 价格观察、482 预测；1 个竞品 11 条价格快照 / 1 条评分快照。
+- 自动同步：Cron `15 1 * * *`（UTC，北京 09:15），`operation_settings.auto_sync_enabled` 默认 `0`；开启后每次最多 2 个店铺，1.1s 间隔，单店最多 80 页，失败保留历史。
+- 运维排查：先看 `product_sync_jobs` / `operation_sync_jobs`，再看 `product_stores.last_error`，最后核对上游 `erp_listing.total`；预测口径看 `product_inventory_forecasts.basis`。
+- 竞品：当前 `query_erp_competitive_monitor` 仅返回账号已监控竞品；未监控 ASIN 可能空结果，页面应提示未获取，禁止伪造。
+- 未启用：竞品关键词排名、竞品活动精确起止、自动补货 / 安全库存。

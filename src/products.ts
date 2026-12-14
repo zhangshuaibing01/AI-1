@@ -253,10 +253,10 @@ export async function startSync(env: Env, storeId: string): Promise<string> {
   return id;
 }
 
-export async function syncBatch(env: Env, storeId: string, offset: number, jobId: string): Promise<SyncProgress> {
+export async function syncBatch(env: Env, storeId: string, offset: number, jobId: string, limit = PAGE_SIZE): Promise<SyncProgress> {
   const res = await callUpstream(env, INTEGRATION_KEY, "action", {
     toolId: "erp_listing",
-    params: { offset, length: PAGE_SIZE, pvi_ids: "", sids: storeId }
+    params: { offset, length: limit, pvi_ids: "", sids: storeId }
   });
   if (!res.ok || !res.result) throw new Error("UPSTREAM_PAGE_FAILED");
   const parsed = JSON.parse(extractText(res.result)) as {

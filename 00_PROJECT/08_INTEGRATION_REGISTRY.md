@@ -49,3 +49,28 @@
 | 数据落库 | Cloudflare D1 `ai-1-db` 的 `product_stores / product_catalog / product_tags / product_tag_assignments / product_sync_jobs` |
 | 对外接口 | `/api/products/*`（管理员会话） |
 | 对外页面 | `/products` |
+
+## 产品运营数据读取（P05-001）
+
+| 项 | 值 | 状态 |
+| --- | --- | --- |
+| 自身价格 | `erp_listing.listing_price` / `regular_price` / `list_price` + `listing_price_currency_code` | 已接入 |
+| 自身库存 | `afn_fulfillable_quantity`（可售）、`afn_reserved_quantity`（预留）、`afn_inbound_*`（在途 / 入库）、`afn_unsellable_quantity`（不可售） | 已接入 |
+| 自身销量 | `seven_volume` / `fourteen_volume` / `thirty_volume` 与对应 `average_*` | 已接入 |
+| 自身评分 | `stars` / `reviews_num` | 已接入 |
+| 竞品档案 | `query_erp_competitive_monitor`（只读），参数 `offset`、`length`、`search_field=asin`、`search_value` | 已接入 |
+| 竞品当前价 / 币种 | `price` / `buybox_currency` | 已接入 |
+| 竞品价格趋势 | `trend_data[].record_date` / `buybox_price` | 已接入（按日快照） |
+| 竞品评分 / 评论 | `rating` / `review_num` | 当前值已接入；历史需逐日观察 |
+| 竞品活动 | 上游无明确开始 / 结束字段 | 人工记录；未知日期留空 |
+| 竞品关键词自然 / 广告排名 | 当前工具不支持 | 待接入（仅建表） |
+| 上游写入 | 本阶段不调用任何亚马逊 / 领星写入工具 | 明确禁止 |
+
+生产真实样本：1 个竞品（US）同步得到 11 条价格趋势快照与 1 条评分快照；数据只存 D1。
+
+## AI-1 内部运营 MCP 工具（P05-001）
+
+- 读取（9）：`ai1_product_search`、`ai1_product_get`、`ai1_calendar_list`、`ai1_price_plans`、`ai1_operation_logs`、`ai1_inventory_forecast`、`ai1_competitors`、`ai1_competitor_history`、`ai1_keyword_observations`。
+- 写入（9）：`ai1_product_update_name`、`ai1_calendar_create`、`ai1_calendar_update`、`ai1_price_plan_create`、`ai1_operation_log_create`、`ai1_competitor_add`、`ai1_competitor_link`、`ai1_competitor_unlink`、`ai1_competitor_note`。
+- 工具总数：上游 4 + 内部 18 = 22；Read 账号仅见 13 个（4 上游 + 9 读）；写调用无权限返回 `-32003`。
+- 全部内部工具只操作 AI-1 D1，不转发上游业务写入。

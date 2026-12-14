@@ -279,7 +279,7 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
 
   const compHistoryMatch = path.match(/^\/api\/operations\/competitors\/([A-Za-z0-9_]+)\/history$/);
   if (compHistoryMatch && method === "GET") {
-    return ok({ history: await ops.competitorHistory(env, compHistoryMatch[1], Number(q.get("days") || 30)) });
+    return ok({ history: await ops.competitorHistory(env, compHistoryMatch[1], Number(q.get("days") || 30), q.get("product_id") || "") });
   }
 
   const compSyncMatch = path.match(/^\/api\/operations\/competitors\/([A-Za-z0-9_]+)\/sync$/);

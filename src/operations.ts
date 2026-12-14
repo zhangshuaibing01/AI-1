@@ -705,7 +705,8 @@ export async function addCompetitor(
     await env.DB.prepare("UPDATE competitors SET note_name=?, updated_at=? WHERE id=?").bind(input.note_name, ts, competitor.id).run();
   }
   let linkId: string | undefined;
-  if (input.product_id && input.store_id) {
+  const linkStore = input.store_id || (input.product_id ? await resolveStoreId(env, input.product_id, "") : "");
+  if (input.product_id && linkStore) {
     const existing = await env.DB.prepare("SELECT id FROM product_competitor_links WHERE product_id=? AND competitor_id=?").bind(input.product_id, competitor.id).first<{ id: string }>();
     if (existing) {
       linkId = existing.id;
@@ -714,7 +715,7 @@ export async function addCompetitor(
       linkId = await newId("pcl", `${input.product_id}|${competitor.id}`);
       await env.DB
         .prepare("INSERT INTO product_competitor_links (id, product_id, store_id, competitor_id, status, note, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)")
-        .bind(linkId, input.product_id, input.store_id, competitor.id, input.note || null, ts, ts)
+        .bind(linkId, input.product_id, linkStore, competitor.id, input.note || null, ts, ts)
         .run();
     }
   }
@@ -738,12 +739,15 @@ export async function listCompetitors(env: Env, productIdValue: string): Promise
   return results ?? [];
 }
 
-export async function competitorHistory(env: Env, competitorId: string, days = 30): Promise<Record<string, unknown>> {
+export async function competitorHistory(env: Env, competitorId: string, days = 30, productIdValue = ""): Promise<Record<string, unknown>> {
   const since = addDays(todayUtc(), -Math.max(1, days));
   const price = await env.DB.prepare("SELECT business_date, price, currency, price_type, observed_at, source FROM competitor_price_snapshots WHERE competitor_id=? AND business_date>=? ORDER BY business_date").bind(competitorId, since).all();
   const rating = await env.DB.prepare("SELECT business_date, rating, review_count, observed_at, source FROM competitor_rating_snapshots WHERE competitor_id=? AND business_date>=? ORDER BY business_date").bind(competitorId, since).all();
   const activities = await env.DB.prepare("SELECT * FROM competitor_activity_records WHERE competitor_id=? ORDER BY COALESCE(confirmed_start, first_seen_at) DESC LIMIT 50").bind(competitorId).all();
-  return { price: price.results ?? [], rating: rating.results ?? [], activities: activities.results ?? [] };
+  const ownPrice = productIdValue
+    ? await env.DB.prepare("SELECT business_date, price, currency, price_type, observed_at, source FROM product_price_observations WHERE product_id=? AND business_date>=? ORDER BY business_date").bind(productIdValue, since).all()
+    : { results: [] };
+  return { price: price.results ?? [], own_price: ownPrice.results ?? [], rating: rating.results ?? [], activities: activities.results ?? [] };
 }
 
 export async function updateCompetitor(env: Env, id: string, patch: { note_name?: string; status?: string; note?: string; link_id?: string }): Promise<void> {
