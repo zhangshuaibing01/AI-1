@@ -1,3 +1,4 @@
+import { selectLiveRow } from "./live-identity";
 /**
  * P06-002 领星 MCP 实时数据层。
  *
@@ -189,7 +190,7 @@ export async function fetchListing(env: Env, storeId: string, asin: string): Pro
     sids: storeId, search_field: "asin", search_value: [asin], offset: 0, length: 10, pvi_ids: ""
   }, (data) => {
     const list = rowsOf(data);
-    const row = list.find((x) => str(x.asin) === asin && str(x.store_id) === storeId) || list.find((x) => str(x.asin) === asin);
+    const row = selectLiveRow(list, asin, { kind: "listing", storeId });
     if (!row) return null;
     const small = rankList(row.small_rank);
     return {
@@ -255,8 +256,8 @@ export async function fetchProfit(env: Env, storeId: string, asin: string, days 
   };
   return await callRead("profit", env, "query_order_profit_list", params, (data) => {
     const list = rowsOf(data);
-    const row = list.find((x) => asList(x.price_list).some((p) => str(p.sid) === storeId && str(p.asin) === asin)) || list[0];
-    const src = (row?.total_sum as Record<string, unknown> | undefined) || (data.total_sum as Record<string, unknown> | undefined) || row;
+    const row = selectLiveRow(list, asin, { kind: "profit", storeId });
+    const src = (row?.total_sum as Record<string, unknown> | undefined) || row;
     if (!src) return null;
     const volume = num(src.volume);
     const gross = num(src.gross_profit);
@@ -343,7 +344,7 @@ export async function fetchCompetitor(env: Env, asin: string): Promise<LiveResul
     offset: 0, length: 3, search_field: "asin", search_value: asin
   }, (data) => {
     const list = rowsOf(data);
-    const row = list.find((x) => str(x.asin) === asin) || list[0];
+    const row = selectLiveRow(list, asin, { kind: "competitor" });
     if (!row) return null;
     return {
       asin: str(row.asin), buybox_price: num(row.buybox_price), currency: str(row.buybox_currency),
