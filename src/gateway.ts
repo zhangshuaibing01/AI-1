@@ -18,7 +18,7 @@ import { callInternalTool, getInternalTool, internalToolsFor } from "./operation
 import type { Env } from "./types";
 
 const SERVER_NAME = "AI-1 Business Center";
-const SERVER_VERSION = "0.7.0";
+const SERVER_VERSION = "0.7.1";
 const PROTOCOL_VERSION = "2025-06-18";
 const MAX_BODY_BYTES = 256 * 1024;
 const UPSTREAM_TIMEOUT_MS = 12_000;
@@ -277,6 +277,59 @@ async function resolveActionKind(env: Env, integrationKey: string, toolId: strin
 interface AuthContext {
   account: aiDb.AiAccountRow;
   token: aiDb.AiTokenRow;
+  /** 使用 Worker Secret 中的固定服务令牌；只允许 AI-1 内部业务工具 */
+  service?: boolean;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function serviceAccount(canWrite: boolean): aiDb.AiAccountRow {
+  const ts = new Date().toISOString();
+  return {
+    id: canWrite ? "svc-doubao-write" : "svc-doubao-read",
+    platform: "doubao",
+    label: canWrite ? "豆包读写服务令牌" : "豆包只读服务令牌",
+    note: "Worker Secret 固定令牌；仅允许 AI-1 内部业务工具",
+    auth_mode: "service_token",
+    status: "authorized",
+    can_read: 1,
+    can_write: canWrite ? 1 : 0,
+    authorized_at: ts,
+    last_used_at: null,
+    last_error: null,
+    created_at: ts,
+    updated_at: ts
+  };
+}
+
+function serviceToken(accountId: string, token: string): aiDb.AiTokenRow {
+  return {
+    id: `${accountId}-token`,
+    account_id: accountId,
+    token_hash: "",
+    prefix: token.slice(0, 12),
+    created_at: new Date().toISOString(),
+    expires_at: null,
+    revoked_at: null,
+    last_used_at: null
+  };
+}
+
+function matchServiceToken(env: Env, token: string): { account: aiDb.AiAccountRow; token: aiDb.AiTokenRow; service: true } | null {
+  if (env.MCP_WRITE_TOKEN && constantTimeEqual(token, env.MCP_WRITE_TOKEN)) {
+    const account = serviceAccount(true);
+    return { account, token: serviceToken(account.id, token), service: true };
+  }
+  if (env.MCP_READ_TOKEN && constantTimeEqual(token, env.MCP_READ_TOKEN)) {
+    const account = serviceAccount(false);
+    return { account, token: serviceToken(account.id, token), service: true };
+  }
+  return null;
 }
 
 async function authenticate(request: Request, env: Env): Promise<{ ctx?: AuthContext; response?: Response }> {
@@ -291,6 +344,8 @@ async function authenticate(request: Request, env: Env): Promise<{ ctx?: AuthCon
       })
     };
   }
+  const service = matchServiceToken(env, token);
+  if (service) return { ctx: service };
   const row = await aiDb.findAiToken(env.DB, env, token);
   if (!row) return { response: jsonResponse(rpcError(null, -32001, "令牌无效"), 401) };
   if (row.revoked_at) return { response: jsonResponse(rpcError(null, -32001, "令牌已撤销"), 401) };
@@ -330,7 +385,7 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
 
   const auth = await authenticate(request, env);
   if (!auth.ctx) return auth.response!;
-  const { account, token } = auth.ctx;
+  const { account, token, service } = auth.ctx;
 
   let raw = "";
   try {
@@ -389,6 +444,7 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
       (r) =>
         r.available === 1 &&
         r.behavior_verified === 1 &&
+        (!service || r.integration_key !== "lingxing-mcp") &&
         (permits(r.kind, perm) || (r.upstream_name === "action" && (perm.canRead || perm.canWrite)))
     );
     const offset = decodeCursor(typeof params.cursor === "string" ? params.cursor : null);
@@ -450,6 +506,17 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
         await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "error", params_digest: paramsDigest, result_digest: null, latency_ms: latency, error_code: message.slice(0, 60) });
         return jsonResponse(rpcError(id, -32008, `AI-1 内部工具执行失败：${message}`));
       }
+    }
+
+    if (service) {
+      await aiDb.insertCallLog(env.DB, {
+        ...logBase,
+        status: "rejected",
+        params_digest: paramsDigest,
+        result_digest: null,
+        error_code: "SERVICE_TOKEN_TOOL_DENIED"
+      });
+      return jsonResponse(rpcError(id, -32602, "服务令牌仅允许调用 AI-1 内部业务工具，不开放领星上游工具"));
     }
 
     const row = await aiDb.getToolByExposedName(env.DB, toolName);
