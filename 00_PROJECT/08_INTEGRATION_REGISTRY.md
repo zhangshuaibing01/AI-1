@@ -31,7 +31,7 @@
 
 | 平台 | 接入方式 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| 豆包 | 自定义连接器（HTTP + Authorization） | 部分接入 | 领星 MCP 通过 `lingxing-mcp` CLI 可用；AI-1 MCP 当前会话未暴露，待重新绑定 |
+| 豆包 | 自定义连接器（HTTP + Authorization） | 部分接入 | 领星 MCP 通过 `lingxing-mcp` CLI 可用；AI-1 MCP 需在本地客户端重新绑定（无云端连接器） |
 | DeepSeek | Harness `dsh-mcp-client` | 云端受限 | 需本机/桌面端运行 |
 | ChatGPT / Claude / Gemini | 官方远程 MCP | 待验证 | 未验证前不宣称支持 |
 
@@ -114,7 +114,7 @@
 | 项目 | 状态 | 主要工具 | 备注 |
 | --- | --- | --- | --- |
 | Buy Box | partial | `query_erp_competitive_monitor` / `query_product_performance_asin_lists` | 无购物车归属卖家/状态；只有价格、趋势、占比 |
-| 利润 | connected | `query_order_profit_list` | 领星 ERP 成本口径；无订单时数据不足 |
+| 利潦 | connected | `query_order_profit_list` | 领星 ERP 成本口径；无订单时数据不足 |
 | 小类排名 | connected | `erp_listing.small_rank` | ASIN 所属商品小类；不用大类/自然/广告排名 |
 | 库龄 | pending | `business_dashboard_stock_age` | 真实调用 `data=null` |
 | 广告活动组预算 | partial | `ad_campaign_report` | 店铺级；`asin`/`sku` 过滤不生效 |
@@ -136,7 +136,7 @@
 
 - 现有：豆包工作 → AI-1 MCP（32 工具）。
 - 未实现：AI-1 → 豆包账号（官方无反向调用方式）。
-- 结论：B6 及完整豆包对话验收受阻；未使用模型 API / API Key / Cookie / 逆向 / 其他模型 / 规则引擎冒充。
+- 结论：B6 及完整豆包对话验收受阱；未使用模型 API / API Key / Cookie / 逆向 / 其他模型 / 规则引擎冒充。
 
 ## ARCH-001 双 MCP 架构登记（2026-12-15）
 
@@ -151,11 +151,11 @@
 
 ### AI-1 MCP 工具边界
 
-- 内部工具 28 个：15 read + 13 write。
-- 上游领星元工具 4 个：`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status`。
-- 合计 32 个。
-- 本地实际 `tools/list`：read+write 32；read-only 19；write-only 14。
-- **架构目标：** AI-1 MCP 默认不向豆包暴露 4 个上游领星工具；`ai1_live_product` / `ai1_inspection_run` / `ai1_plan_generate` 保留为 AI-1 自身页面/后台/兼容能力，不作为豆包日常主路径。
+- 内部工具 28 个：15 read + 13 write；其中 `ai1_live_product` 自 P07-002 起不再对外暴露。
+- 上游领星元工具 4 个（`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status`）：**自 P07-002 起全部下线**，不对外暴露、不允许直接调用。
+- 对外可见数量：只读身份 **14**，读写身份 **27**（0.7.1 时代为 15 / 28）。
+- 直接调用任何代理工具返回 `-32010 LINGXING_PROXY_DISABLED`，不触达领星上游。
+- **架构目标已落地：** AI-1 MCP 不再向豆包暴露任何领星入口；`ai1_live_product` / `ai1_inspection_run` / `ai1_plan_generate` 中前者的对外入口已关闭，后两者仍为 AI-1 自身页面/后台/兼容能力。
 
 ### 已确认的 MCP 能力缺口
 
@@ -172,3 +172,26 @@
 - 领星实时原始数据不复制到 AI-1 D1 / KV / R2 / 本地文件 / 日志 / GitHub。
 - AI-1 只保存产品主档、人工品名、标签、计划、日历、任务、日志、知识引用、巡检结论摘要。
 - 所有写入必须经过 AI-1 后端权限校验；MCP 不直接修改亚马逊实际价格、广告、库存。
+
+## P07-002 领星代理隔离与豆包连接方式（2026-12-15）
+
+### AI-1 MCP 对外工具面（0.7.2）
+
+| 身份 | `tools/list` 数量 | 是否可见 `lingxing_*` | 直调代理工具 |
+| --- | --- | --- | --- |
+| 服务只读（AI-1Read） | 14 | 否 | `-32010 LINGXING_PROXY_DISABLED` |
+| 服务读写（AI-1Write） | 27 | 否 | `-32010 LINGXING_PROXY_DISABLED` |
+| 普通 D1 只读 | 14 | 否 | `-32010 LINGXING_PROXY_DISABLED` |
+| 普通 D1 读写 | 27 | 否 | `-32010 LINGXING_PROXY_DISABLED` |
+
+- 拦截发生在 `callUpstream` 之前，审计写 `status=rejected`、`error_code=LINGXING_PROXY_DISABLED`、`integration_key=null`，可据此确认零上游请求。
+- `initialize.instructions` 已声明：AI-1 只提供自身业务管理能力，领星经营数据由豆包直接调用自身领星 MCP。
+
+### 豆包连接方式（受平台限制）
+
+| 项 | 结论 |
+| --- | --- |
+| 云端自定义 MCP 连接器 | 官方不支持（个人版），连接器与 Header 凭证保存在本地客户端 |
+| 当前可用通道 | 本地豆包客户端「工作模式 + 本地电脑」任务中的 AI-1Read / AI-1Write |
+| 云端任务调用 AI-1 MCP | 不可用（云主机执行环境不加载自定义连接器） |
+| 官方替代路径 | 火山方舟 Managed Agents + Vaults，需团队/企业版，不适用当前个人账号 |
