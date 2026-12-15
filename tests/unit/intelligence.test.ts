@@ -51,4 +51,17 @@ describe("P06 MCP 工具边界", () => {
     const writes = INTERNAL_TOOLS.filter((t) => t.kind === "write");
     expect(writes.some((t) => /deploy|config|source|github|secret/.test(t.name))).toBe(false);
   });
+  it("P06-002 实时读取工具只读，且只读账号不可调用写入工具", () => {
+    const liveTool = INTERNAL_TOOLS.find((t) => t.name === "ai1_live_product");
+    expect(liveTool?.kind).toBe("read");
+    const readOnly = internalToolsFor(true, false).map((t) => t.name);
+    expect(readOnly).toContain("ai1_live_product");
+    const writeOnly = internalToolsFor(false, true).map((t) => t.name);
+    expect(writeOnly).not.toContain("ai1_live_product");
+  });
+  it("实时读取工具不包含程序/配置/亚马逊写入语义", () => {
+    const liveTool = INTERNAL_TOOLS.find((t) => t.name === "ai1_live_product");
+    const text = `${liveTool?.name} ${liveTool?.description}`;
+    expect(text).not.toMatch(/deploy|github|cloudflare|数据库结构|亚马逊改价|广告修改/);
+  });
 });

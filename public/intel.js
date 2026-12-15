@@ -35,7 +35,7 @@
     Array.prototype.forEach.call(document.querySelectorAll(".pane"),function(p){p.classList.toggle("active",p.id==="pane-"+name);});
     if(name==="tasks"){loadTasks();loadRuns();}
     if(name==="inspections"){loadInspections();loadFindings();loadSources();}
-    if(name==="assistant"){loadPlans();}
+    if(name==="assistant"){loadPlans();loadSessions();}
     if(name==="knowledge"){loadDocs();loadRules();loadConflicts();}
   }
 
@@ -129,57 +129,204 @@
     });
   }
 
-  /* ---------------- AI 助手 ---------------- */
-  function searchProducts(){
-    var q=fval("a-q");if(!q){banner("请输入产品关键词","error");return;}
-    api("/api/intel/products?q="+encodeURIComponent(q)).then(function(d){
-      var items=d.items||[],sel=document.getElementById("a-product");
-      sel.innerHTML='<option value="">请选择产品（'+items.length+'）</option>'+items.map(function(p){return '<option value="'+esc(p.id)+'">'+esc(p.display_name||p.sku||p.asin)+' · '+esc(p.sku||"")+" · "+esc(p.store_id)+"</option>";}).join("");
-      if(!items.length)banner("未找到匹配产品","error");
-    }).catch(function(e){banner(e.message,"error");});
+  /* ---------------- AI 助手（P06-002 对话式） ---------------- */
+  state.chat = { sessionId: null, productId: "", productName: "", messages: [], busy: false };
+
+  function chatContext(text) {
+    var e = document.getElementById("a-context");
+    if (e) e.textContent = text || (state.chat.productId ? "当前产品上下文：" + (state.chat.productName || state.chat.productId) : "未选择产品；可直接输入 ASIN / SKU / 人工品名");
   }
-  function generatePlan(){
-    var pid=fval("a-product"),goal=fval("a-goal");
-    if(!pid){banner("请先查询并选择产品","error");return;}
-    if(!fval("a-start")||!fval("a-end")){banner("请填写活动开始和结束日期","error");return;}
-    var btn=document.getElementById("a-generate");btn.disabled=true;btn.textContent="生成中…";
-    api("/api/intel/assistant/chat",{method:"POST",body:{product_id:pid,message:goal||"制定运营计划",goal:goal,activity_type:fval("a-type"),start_date:fval("a-start"),end_date:fval("a-end"),discount_pct:Number(fval("a-discount")||15)}}).then(function(d){
-      var r=d.result||{};
-      document.getElementById("a-chat").textContent=r.reply||"已生成";
-      renderPlan(r.plan);loadPlans();
-    }).catch(function(e){banner(e.message,"error");}).then(function(){btn.disabled=false;btn.textContent="生成运营计划草案";});
+  function scrollChat() { var e = document.getElementById("a-messages"); if (e) e.scrollTop = e.scrollHeight; }
+  function md(text) {
+    return esc(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
   }
-  function renderPlan(p){
-    if(!p){document.getElementById("a-plan").innerHTML="";return;}
-    state.currentPlan=p;
-    var items=p.items||[],phases={};
-    items.forEach(function(i){(phases[i.phase]=phases[i.phase]||[]).push(i);});
-    var blocked=p.status==="blocked",html='<div class="plan-box"><div class="bar"><b>计划草案 v'+esc(p.version_no)+'</b>'+tag(blocked?"规则冲突":p.status==="confirmed"?"已确认":"待确认",blocked?"bad":p.status==="confirmed"?"ok":"warn")+'<span class="grow"></span><button class="btn btn-sm" id="p-confirm" '+(blocked?"disabled":"")+'>确认写入日历</button> <button class="btn btn-ghost btn-sm" id="p-recalc">参考价变化重算</button></div><pre>'+esc(p.summary||"")+"</pre>";
-    Object.keys(phases).forEach(function(ph){html+='<div class="phase">'+esc(ph)+"</div>"+phases[ph].map(function(i){return '<div class="item"><b>'+esc(i.title)+"</b> · "+esc(i.start_date)+" → "+esc(i.end_date)+"<div>"+esc(i.details||"")+"</div></div>";}).join("");});
-    html+="</div>";
-    document.getElementById("a-plan").innerHTML=html;
-    var c=document.getElementById("p-confirm");if(c&&!blocked)c.onclick=function(){confirmPlan(p.id);};
-    var r=document.getElementById("p-recalc");if(r)r.onclick=function(){recalcPlan(p.id);};
+  function parseMaybe(v) {
+    if (!v) return null;
+    if (typeof v === "object") return v;
+    try { return JSON.parse(String(v)); } catch (e) { return null; }
   }
-  function confirmPlan(id){
-    if(!confirm("确认将该计划写入 AI-1 运营日历与价格计划？不会修改亚马逊实际价格。"))return;
-    api("/api/intel/plans/"+id+"/confirm",{method:"POST",body:{}}).then(function(d){
-      var r=d.result||{};banner("写入完成：成功 "+(r.success||0)+" 项，失败 "+(r.failed||0)+" 项"+(r.failed?"（请查看明细）":""),r.failed?"error":"info");
-      if((r.results||[]).some(function(x){return x.status==="failed";}))console.warn("失败项",r.results);
+  function toolChips(calls) {
+    if (!calls || !calls.length) return "";
+    return '<div class="msg-tools">' + calls.map(function (c) {
+      var name = c.tool || c.name || "tool";
+      var st = c.status || "ok";
+      return '<span class="tool-chip ' + (st === "failed" ? "failed" : "ok") + '">' + esc(name) + (st === "failed" ? " · 失败" : "") + "</span>";
+    }).join("") + "</div>";
+  }
+  function citationsHtml(cites) {
+    if (!cites || !cites.length) return "";
+    return '<div class="msg-cites">知识依据：' + cites.map(function (c) { return esc(c.title || c.document_title || c.id || "未命名文档") + (c.version ? " v" + esc(c.version) : ""); }).join("；") + "</div>";
+  }
+  function appendMessage(role, content, extra) {
+    var box = document.getElementById("a-messages");
+    if (!box) return null;
+    var d = document.createElement("div");
+    d.className = "msg " + role;
+    d.innerHTML = '<div class="msg-body">' + md(content || "") + "</div>" + (extra || "");
+    box.appendChild(d);
+    scrollChat();
+    return d;
+  }
+  function renderMessages() {
+    var box = document.getElementById("a-messages");
+    if (!box) return;
+    if (!state.chat.messages.length) {
+      box.innerHTML = '<div class="msg assistant"><div class="msg-body">直接输入运营需求，例如：<br>“帮我查询英国站 B09MVT8LXQ 目前的经营情况。”<br>“看看它的库存和小类排名。”<br>“根据知识库给它制定黑五运营计划。”<br>“每周一上午9点分析一次英国站所有主推款。”</div></div>';
+      return;
+    }
+    box.innerHTML = state.chat.messages.map(function (m) {
+      var cites = parseMaybe(m.citations_json) || [];
+      var calls = parseMaybe(m.tool_calls_json) || [];
+      return '<div class="msg ' + esc(m.role === "user" ? "user" : "assistant") + '"><div class="msg-body">' + md(m.content || "") + (m.role === "assistant" ? toolChips(calls) + citationsHtml(cites) : "") + "</div></div>";
+    }).join("");
+    scrollChat();
+  }
+  function renderCandidates(candidates) {
+    if (!candidates || !candidates.length) return "";
+    return '<div class="candidate-list">' + candidates.map(function (c) {
+      return '<div class="candidate"><span><b>' + esc(c.display_name || c.sku || c.asin) + '</b> · ' + esc(c.store_name || c.store_id || "") + ' · ' + esc(c.asin || "") + '</span><button class="btn btn-ghost btn-sm" data-pick="' + esc(c.id) + '" data-name="' + esc(c.display_name || c.sku || c.asin || "") + '">选择</button></div>';
+    }).join("") + "</div>";
+  }
+  function renderTaskPreview(p) {
+    if (!p) return "";
+    return '<div class="task-preview"><b>任务预览（尚未写入）</b>' +
+      '名称：' + esc(p.name) + '<br>范围：' + esc(p.scope_type === "product" ? "单个产品" : "店铺产品") + ' · 店铺 ' + esc(p.store_id) + '<br>' +
+      '频率：' + esc(p.frequency) + ' · 时间：' + esc(p.schedule_time) + ' · 时区：' + esc(p.timezone) + '<br>' +
+      '数据方式：执行时现场调用领星 MCP，不保存原始报文<br>' +
+      '<button class="btn btn-sm" id="a-confirm-task" style="margin-top:6px">确认创建任务</button></div>';
+  }
+  function renderLiveCard(snap) {
+    if (!snap) return "";
+    var calls = [];
+    if (snap.listing) calls.push({ tool: "lingxing-mcp.erp_listing", status: "ok" });
+    if (snap.performance) calls.push({ tool: "lingxing-mcp.query_product_performance", status: "ok" });
+    if (snap.profit) calls.push({ tool: "lingxing-mcp.query_order_profit_list", status: "ok" });
+    if (snap.ads) calls.push({ tool: "lingxing-mcp.ad_campaign_report", status: "ok" });
+    if (snap.competitor) calls.push({ tool: "lingxing-mcp.query_erp_competitive_monitor", status: "ok" });
+    if (snap.errors && snap.errors.length) calls.push({ tool: "lingxing-mcp.partial", status: "failed" });
+    return toolChips(calls);
+  }
+  function selectProduct(id, name) {
+    state.chat.productId = id; state.chat.productName = name || id;
+    chatContext();
+    appendMessage("assistant", "已选择产品上下文：" + (name || id) + "。后续“它 / 这个产品”都会指向该产品；不同店铺、站点会按产品档案隔离。");
+  }
+  function newChat() {
+    state.chat = { sessionId: null, productId: "", productName: "", messages: [], busy: false };
+    document.getElementById("a-plan").innerHTML = "";
+    chatContext(); renderMessages(); loadSessions();
+  }
+  function loadSessions() {
+    api("/api/intel/assistant/sessions").then(function (d) {
+      var rows = d.sessions || [], box = document.getElementById("a-sessions");
+      box.innerHTML = rows.length ? rows.map(function (x) {
+        return '<button data-session="' + esc(x.id) + '" class="' + (state.chat.sessionId === x.id ? "active" : "") + '">' + esc(x.title || "未命名对话") + '<div class="muted" style="font-size:10px">' + dt(x.updated_at) + "</div></button>";
+      }).join("") : '<div class="muted" style="padding:6px">暂无历史对话</div>';
+      box.querySelectorAll("[data-session]").forEach(function (b) { b.onclick = function () { openSession(b.dataset.session); }; });
+    }).catch(function () {});
+  }
+  function openSession(id) {
+    api("/api/intel/assistant/sessions/" + id).then(function (d) {
+      var sess = d.session || {};
+      state.chat.sessionId = id;
+      state.chat.productId = sess.product_id || "";
+      state.chat.productName = "";
+      state.chat.messages = d.messages || [];
+      document.getElementById("a-title").textContent = sess.title || "AI 助手";
+      chatContext(sess.product_id ? "当前产品：" + sess.product_id + "（可继续用“它”指代）" : "");
+      renderMessages(); loadSessions();
+    }).catch(function (e) { banner(e.message, "error"); });
+  }
+  function sendMessage() {
+    var input = document.getElementById("a-input"), text = (input.value || "").trim();
+    if (!text || state.chat.busy) return;
+    state.chat.busy = true;
+    appendMessage("user", text);
+    state.chat.messages.push({ role: "user", content: text });
+    input.value = "";
+    var typing = appendMessage("assistant", "正在读取实时数据并分析…");
+    var body = {
+      session_id: state.chat.sessionId || undefined,
+      product_id: state.chat.productId || undefined,
+      message: text,
+      goal: text,
+      activity_type: fval("a-type") || undefined,
+      discount_pct: Number(fval("a-discount") || 15),
+      start_date: fval("a-start") || undefined,
+      end_date: fval("a-end") || undefined
+    };
+    api("/api/intel/assistant/chat", { method: "POST", body: body }).then(function (d) {
+      var r = d.result || {};
+      state.chat.sessionId = r.session_id || state.chat.sessionId;
+      if (typing) typing.remove();
+      var extra = renderLiveCard(r.live_summary) + citationsHtml(r.citations) + renderCandidates(r.candidates) + renderTaskPreview(r.task_preview);
+      appendMessage("assistant", r.reply || "已处理", extra);
+      state.chat.messages.push({ role: "assistant", content: r.reply || "已处理", citations_json: JSON.stringify(r.citations || []), tool_calls_json: JSON.stringify((r.live_summary ? [{ tool: "lingxing-mcp.live", status: "ok" }] : [])) });
+      if (r.product) { state.chat.productId = r.product.id; state.chat.productName = r.product.display_name || r.product.asin || r.product.id; }
+      chatContext();
+      if (r.plan) renderPlan(r.plan);
+      if (r.task_preview) bindTaskConfirm();
+      if (r.action === "task_created") { loadTasks(); }
+      if (r.candidates) bindCandidatePicks();
+      loadSessions();
+      document.getElementById("a-title").textContent = (r.reply || "AI 助手").slice(0, 24);
+    }).catch(function (e) {
+      if (typing) typing.remove();
+      appendMessage("assistant", "请求失败：" + e.message + "。如果为 MCP 超时或权限不足，不会用旧数据代替实时数据。");
+    }).then(function () { state.chat.busy = false; });
+  }
+  function bindCandidatePicks() {
+    document.querySelectorAll("#a-messages [data-pick]").forEach(function (b) {
+      b.onclick = function () { selectProduct(b.dataset.pick, b.dataset.name); };
+    });
+  }
+  function bindTaskConfirm() {
+    var b = document.getElementById("a-confirm-task");
+    if (!b) return;
+    b.onclick = function () {
+      if (!confirm("确认把该任务写入 AI-1 任务中心？不会同步全部店铺数据，也不会修改亚马逊业务。")) return;
+      b.disabled = true;
+      api("/api/intel/assistant/task/confirm", { method: "POST", body: { session_id: state.chat.sessionId } }).then(function (d) {
+        var t = (d.result || {}).task || {};
+        banner("任务已创建：" + (t.name || t.id || ""));
+        appendMessage("assistant", "任务已创建：" + (t.name || t.id) + "。可在任务中心查看、修改、暂停、恢复和追踪执行记录。");
+        loadTasks();
+      }).catch(function (e) { b.disabled = false; banner(e.message, "error"); });
+    };
+  }
+  function renderPlan(p) {
+    if (!p) { document.getElementById("a-plan").innerHTML = ""; return; }
+    state.currentPlan = p;
+    var items = p.items || [], phases = {};
+    items.forEach(function (i) { (phases[i.phase] = phases[i.phase] || []).push(i); });
+    var blocked = p.status === "blocked";
+    var html = '<div class="plan-box"><div class="bar"><b>计划草案 v' + esc(p.version_no) + "</b>" + tag(blocked ? "规则冲突" : p.status === "confirmed" ? "已确认" : "待确认", blocked ? "bad" : p.status === "confirmed" ? "ok" : "warn") + '<span class="grow"></span><button class="btn btn-sm" id="p-confirm" ' + (blocked ? "disabled" : "") + '>确认写入日历</button> <button class="btn btn-ghost btn-sm" id="p-recalc">参考价变化重算</button></div><pre>' + esc(p.summary || "") + "</pre>";
+    Object.keys(phases).forEach(function (ph) { html += '<div class="phase">' + esc(ph) + "</div>" + phases[ph].map(function (i) { return '<div class="item"><b>' + esc(i.title) + "</b> · " + esc(i.start_date) + " → " + esc(i.end_date) + "<div>" + esc(i.details || "") + "</div></div>"; }).join(""); });
+    html += "</div>";
+    document.getElementById("a-plan").innerHTML = html;
+    var c = document.getElementById("p-confirm"); if (c && !blocked) c.onclick = function () { confirmPlan(p.id); };
+    var r = document.getElementById("p-recalc"); if (r) r.onclick = function () { recalcPlan(p.id); };
+  }
+  function confirmPlan(id) {
+    if (!confirm("确认将该计划写入 AI-1 运营日历与价格计划？不会修改亚马逊实际价格。")) return;
+    api("/api/intel/plans/" + id + "/confirm", { method: "POST", body: {} }).then(function (d) {
+      var r = d.result || {};
+      banner("写入完成：成功 " + (r.success || 0) + " 项，失败 " + (r.failed || 0) + " 项" + (r.failed ? "（请查看明细）" : ""), r.failed ? "error" : "info");
+      appendMessage("assistant", "计划写入结果：成功 " + (r.success || 0) + " 项，失败 " + (r.failed || 0) + " 项。失败项不会被宣称成功。");
       loadPlans();
-    }).catch(function(e){banner(e.message,"error");});
+    }).catch(function (e) { banner(e.message, "error"); });
   }
-  function recalcPlan(id){
-    var v=prompt("输入新的参考价（将生成新版本，不覆盖历史）：");if(!v)return;
-    api("/api/intel/plans/"+id+"/recalc",{method:"POST",body:{new_reference_price:Number(v),reason:"人工确认参考价变化"}}).then(function(d){banner("已生成重算版本 v"+d.result.version_no);loadPlans();}).catch(function(e){banner(e.message,"error");});
+  function recalcPlan(id) {
+    var v = prompt("输入新的参考价（将生成新版本，不覆盖历史）："); if (!v) return;
+    api("/api/intel/plans/" + id + "/recalc", { method: "POST", body: { new_reference_price: Number(v), reason: "参考价变化" } }).then(function (d) { banner("已生成重算版本 v" + d.result.version_no); loadPlans(); }).catch(function (e) { banner(e.message, "error"); });
   }
-  function loadPlans(){
-    api("/api/intel/plans").then(function(d){
-      state.plans=d.plans||[];
-      var tb=document.querySelector("#plan-table tbody");
-      tb.innerHTML=state.plans.length?state.plans.map(function(p){return "<tr><td>"+esc(p.title)+"</td><td>"+esc(p.activity_type||"")+"</td><td>v"+esc(p.version_no)+"</td><td>"+esc(p.reference_price)+" "+esc(p.currency||"")+"</td><td>"+esc(p.status)+"</td><td>"+dt(p.created_at)+"</td><td><button class=\"btn btn-ghost btn-sm\" data-view=\""+esc(p.id)+"\">查看</button></td></tr>";}).join(""):'<tr><td colspan="7" class="muted">暂无计划</td></tr>';
-      tb.querySelectorAll("[data-view]").forEach(function(b){b.onclick=function(){api("/api/intel/plans/"+b.dataset.view).then(function(x){renderPlan(x.plan);window.scrollTo({top:0,behavior:"smooth"});});};});
-    }).catch(function(){});
+  function loadPlans() {
+    api("/api/intel/plans").then(function (d) {
+      state.plans = d.plans || [];
+      var tb = document.querySelector("#plan-table tbody");
+      tb.innerHTML = state.plans.length ? state.plans.map(function (p) { return "<tr><td>" + esc(p.title) + "</td><td>" + esc(p.activity_type || "") + "</td><td>v" + esc(p.version_no) + "</td><td>" + esc(p.reference_price) + " " + esc(p.currency || "") + "</td><td>" + esc(p.status) + "</td><td>" + dt(p.created_at) + "</td><td><button class=\"btn btn-ghost btn-sm\" data-view=\"" + esc(p.id) + "\">查看</button></td></tr>"; }).join("") : '<tr><td colspan="7" class="muted">暂无计划</td></tr>';
+      tb.querySelectorAll("[data-view]").forEach(function (b) { b.onclick = function () { api("/api/intel/plans/" + b.dataset.view).then(function (x) { renderPlan(x.plan); window.scrollTo({ top: 0, behavior: "smooth" }); }); }; });
+    }).catch(function () {});
   }
 
   /* ---------------- 知识库 ---------------- */
@@ -251,8 +398,10 @@
     document.getElementById("task-new").onclick=function(){taskModal(null);};
     document.getElementById("insp-new").onclick=function(){inspModal(null);};
     document.getElementById("insp-run-all").onclick=function(){var active=state.inspections.filter(function(x){return x.status==="active";});if(!active.length){banner("无可运行巡检项","error");return;}var i=0;(function next(){if(i>=active.length){banner("已执行 "+active.length+" 项巡检");loadFindings();return;}runInspection(active[i++].key);setTimeout(next,600);})();};
-    document.getElementById("a-search").onclick=searchProducts;
-    document.getElementById("a-generate").onclick=generatePlan;
+    document.getElementById("a-new").onclick=newChat;
+    document.getElementById("a-clear").onclick=function(){state.chat.productId="";state.chat.productName="";chatContext();};
+    document.getElementById("a-form").onsubmit=function(ev){ev.preventDefault();sendMessage();};
+    document.getElementById("a-input").onkeydown=function(ev){if(ev.key==="Enter"&&!ev.shiftKey){ev.preventDefault();sendMessage();}};
     document.getElementById("k-new").onclick=function(){docModal(null);};
     document.getElementById("k-search").onclick=loadDocs;
     document.getElementById("k-cat").onchange=loadDocs;

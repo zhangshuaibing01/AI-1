@@ -220,3 +220,28 @@ D1 ai-1-db
 - 计划确认调用 P05 `createPricePlan` / `createEvent` / 内部任务创建；逐项捕获错误，返回 success / failed 明细，不宣称全部成功。
 - Cron：`*/15 * * * *` 检查到期任务；`15 1 * * *` 继续执行 P05 每日同步。两者互不替代。
 - 数据源能力表不保存密钥；密钥仍由 P05 加密凭证体系管理。
+
+## P06-002 实时数据与对话助手架构
+
+```
+/intel AI 助手
+  → POST /api/intel/assistant/chat
+  → assistantChat()
+      ├─ 会话 / 多轮上下文（ai_assistant_sessions / ai_assistant_messages）
+      ├─ 产品解析 / 候选 / 店铺识别
+      ├─ src/lingxing-live.ts fetchLiveProduct()
+      │    ├─ 读取 D1 integrations / integration_credentials
+      │    ├─ CREDENTIAL_MASTER_KEY 内存解密
+      │    └─ 领星 MCP action(toolId, params) 实时读取
+      ├─ searchKnowledge() 已发布有效知识
+      └─ 计划 / 任务预览（确认后写 AI-1）
+```
+
+关键边界：
+
+- 实时层只返回归一化 `LiveResult`；原始响应不进入 D1 / KV / R2 / 文件 / 日志。
+- `inspection_findings.actual_data`、`ai_task_runs.result_json`、`ai_plan_versions.summary` 只保存诊断摘要、关键数字、结论、引用，不保存完整报文。
+- 广告活动 / 广告组为店铺级；`asin` / `sku` 过滤不生效，结果必须标注“店铺级，不能按 ASIN 隔离”。
+- 小类排名取 `erp_listing.small_rank`；`category_rank` 是大类排名，不能替代。
+- 定时任务执行时现场调用 MCP；不提前同步全部数据，不用旧数据冒充实时数据。
+- 豆包方向仍是豆包工作 → AI-1 MCP；AI-1 → 豆包账号无官方通道，B6 受阻。

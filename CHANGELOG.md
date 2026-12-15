@@ -128,3 +128,32 @@
 ### 安全
 
 - 产品同步只读，不调用领星写入工具；产品接口要求管理员会话与 CSRF/同源校验；产品业务数据不提交公开仓库。
+
+## [0.7.0] - 2026-12-15
+
+### 新增
+
+- 领星 MCP 实时读取层 `src/lingxing-live.ts`：Listing、表现、利润、广告、竞品、货件、关键词、库龄；按需调用，不落原始报文。
+- 巡检 10 项转为可执行：Buy Box、利润、小类排名、广告活动组预算、广告组诊断、广告占比、搜索关键词、货件、推广词、流量；库龄、QA 保持待接入。
+- 迁移 `0011_p06_002_live_mcp.sql`：12 项巡检状态 + 12 条数据源能力映射（test / prod 各 24 changes）。
+- 对话式 AI 助手：历史会话、多轮上下文、产品候选、工具调用 chip、知识引用、计划/任务预览与确认。
+- 内部 MCP 工具 `ai1_live_product`（read）；内部 28 / 总 32。
+- 店铺级经营分析：按店铺取最多 5 个产品，逐个实时读取 Listing / 表现 / 利润。
+
+### 变更
+
+- `/api/intel/assistant/chat` 改调 `assistantChat`；新增 `/api/intel/assistant/task/confirm`、`/api/intel/assistant/sessions/:id`、`/api/intel/live/product`。
+- 广告活动/广告组明确标注“店铺级，不能按 ASIN 隔离”；`ad_campaign_group_report` 的 `length` 改为 200。
+- `SERVER_VERSION` / `APP_VERSION` 升至 `0.7.0`。
+
+### 修复
+
+- `pickData` 遇到 `data` 为数组时停止解包，修复 performance/profit/广告读取失败。
+- `ad_campaign_report` 移除无效 `asin` 参数，避免 422。
+- 工具 chip 布局修复：移入消息气泡内，避免被 flex 拉伸成色块。
+
+### 限制
+
+- 豆包官方仅支持豆包调用外部 MCP，不支持 AI-1 反向调用豆包账号；B6 及完整豆包对话验收受阻。
+- 库龄 `data=null`、QA 无工具；Buy Box、广告活动/广告组、推广词、流量为部分支持。
+- 生产管理员登录态 UI E2E 未执行（管理员密码 / SESSION_SECRET 不在执行环境）。

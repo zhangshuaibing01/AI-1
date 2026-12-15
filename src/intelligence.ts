@@ -4,6 +4,7 @@
  */
 import * as ops from "./operations";
 import * as products from "./products";
+import * as live from "./lingxing-live";
 import type { Env } from "./types";
 
 export const TASK_TYPES = [
@@ -40,6 +41,81 @@ function n(v: unknown): number | null {
   const x = Number(v); return Number.isFinite(x) ? x : null;
 }
 function clamp(nv: number, min: number, max: number): number { return Math.max(min, Math.min(max, nv)); }
+
+const COUNTRY_CURRENCY: Record<string, string> = {
+  US: "USD", CA: "CAD", MX: "MXN", BR: "BRL", UK: "GBP", GB: "GBP",
+  DE: "EUR", FR: "EUR", IT: "EUR", ES: "EUR", NL: "EUR", BE: "EUR", IE: "EUR",
+  SE: "SEK", PL: "PLN", TR: "TRY", AE: "AED", SA: "SAR", JP: "JPY", AU: "AUD"
+};
+const MID_BY_COUNTRY: Record<string, number> = {
+  US: 1, CA: 2, MX: 3, BR: 7, UK: 4, GB: 4, DE: 5, FR: 6, IT: 8, ES: 9,
+  NL: 15, SE: 18, PL: 20, BE: 21, IE: 22, TR: 19, AE: 13, SA: 16, JP: 10, AU: 12
+};
+
+export interface LiveProductContext {
+  product: Record<string, unknown>;
+  productName: string;
+  storeId: string;
+  storeName: string;
+  countryCode: string;
+  currency: string;
+  asin: string;
+  parentAsin: string;
+  mid: number | null;
+  marketplace: string;
+}
+
+async function getLiveContext(env: Env, productIdValue: string): Promise<LiveProductContext | null> {
+  const product = await env.DB.prepare("SELECT * FROM product_catalog WHERE id=?").bind(productIdValue).first<Record<string, unknown>>();
+  if (!product) return null;
+  const storeId = s(product.store_id);
+  const store = await env.DB.prepare("SELECT * FROM product_stores WHERE store_id=?").bind(storeId).first<Record<string, unknown>>();
+  const countryCode = s(store?.country_code).toUpperCase();
+  return {
+    product,
+    productName: s(product.display_name) || s(product.sku) || s(product.asin) || productIdValue,
+    storeId,
+    storeName: s(store?.store_name),
+    countryCode,
+    currency: COUNTRY_CURRENCY[countryCode] || "USD",
+    asin: s(product.asin).toUpperCase(),
+    parentAsin: s(product.parent_asin).toUpperCase(),
+    mid: MID_BY_COUNTRY[countryCode] ?? null,
+    marketplace: countryCode
+  };
+}
+
+export async function fetchLiveForProduct(env: Env, productIdValue: string, include?: string[]): Promise<live.LiveProductSnapshot | null> {
+  const ctx = await getLiveContext(env, productIdValue);
+  if (!ctx || !ctx.asin) return null;
+  return await live.fetchLiveProduct(env, { productId: productIdValue, storeId: ctx.storeId, asin: ctx.asin, mid: ctx.mid, currency: ctx.currency, include });
+}
+
+function liveErrorText(errors: live.LiveError[]): string {
+  return errors.length ? errors.map((e) => `${e.section}: ${e.message}（${e.code}）`).join("；") : "无";
+}
+
+function liveSnapshotSummary(snap: live.LiveProductSnapshot, ctx: LiveProductContext): string {
+  const parts: string[] = [];
+  if (snap.listing) {
+    const l = snap.listing;
+    parts.push(`售价 ${l.price ?? "—"} ${l.currency || ctx.currency}；可售 ${l.available_qty ?? "—"}；小类排名 ${l.small_rank.length ? l.small_rank.map((x) => `${x.category} #${x.rank}`).join("、") : "—"}`);
+  }
+  if (snap.performance) {
+    const p = snap.performance;
+    parts.push(`近30天销售额 ${p.amount ?? "—"}；会话 ${p.sessions ?? "—"}；Buy Box 占比 ${p.buy_box_percentage ?? "—"}%`);
+  }
+  if (snap.profit) {
+    const p = snap.profit;
+    parts.push(`近90天利润 ${p.gross_profit ?? "—"} ${p.currency}；毛利率 ${p.gross_margin === null ? "—" : `${(p.gross_margin * 100).toFixed(1)}%`}（领星口径）`);
+  }
+  if (snap.ads) {
+    const a = snap.ads;
+    parts.push(`近30天广告花费 ${a.spend_total ?? "—"}；广告销售额 ${a.sales_total ?? "—"}；ACOS ${a.acos === null ? "—" : `${(a.acos * 100).toFixed(1)}%`}`);
+  }
+  if (!parts.length) return "本次 MCP 未返回可用字段";
+  return parts.join("；");
+}
 
 /* ------------------------------ 任务中心 ------------------------------ */
 
@@ -233,11 +309,34 @@ export async function runDueTasks(env: Env): Promise<{ ran: number; skipped: num
 }
 
 async function buildAnalysis(env: Env, type: string, productId?: string, storeId?: string): Promise<Record<string, unknown>> {
-  let pid = productId || "";
-  if (!pid && storeId) {
-    const row = await env.DB.prepare("SELECT id FROM product_catalog WHERE store_id=? AND is_active=1 AND node_type!='parent' ORDER BY asin LIMIT 1").bind(storeId).first<{ id: string }>();
-    pid = row?.id || "";
+  if (!productId && storeId) return await buildStoreAnalysis(env, type, storeId);
+  return await buildProductAnalysis(env, type, productId);
+}
+
+async function buildStoreAnalysis(env: Env, type: string, storeId: string): Promise<Record<string, unknown>> {
+  const store = await env.DB.prepare("SELECT * FROM product_stores WHERE store_id=?").bind(storeId).first<Record<string, unknown>>();
+  const { results } = await env.DB.prepare("SELECT id FROM product_catalog WHERE store_id=? AND is_active=1 AND node_type!='parent' ORDER BY last_seen_at DESC, asin LIMIT 5").bind(storeId).all<{ id: string }>();
+  const rows = results ?? [];
+  if (!rows.length) return { data_completeness: "insufficient", summary: `店铺 ${s(store?.store_name) || storeId} 暂无已同步产品`, problems: "店铺下无可用产品", ai_conclusion: "数据不足", suggestions: "先同步店铺产品，再执行经营分析" };
+  const items: { product_id: string; name: string; summary: string; completeness: string; problems: string }[] = [];
+  for (const row of rows) {
+    const r = await buildProductAnalysis(env, type, row.id);
+    items.push({ product_id: row.id, name: s((r as Record<string, unknown>).product_name) || row.id, summary: s(r.summary), completeness: s(r.data_completeness), problems: s(r.problems) });
   }
+  const problems = items.filter((x) => x.problems).map((x) => `${x.name}：${x.problems}`);
+  const complete = items.filter((x) => x.completeness === "complete").length;
+  const completeness = complete === items.length ? "complete" : complete > 0 ? "partial" : "insufficient";
+  const summary = `店铺 ${s(store?.store_name) || storeId}：本次实时读取 ${items.length} 个产品（按最近同步顺序，最多 5 个）。\n` + items.map((x) => `- ${x.name}：${x.summary}`).join("\n");
+  return {
+    type, store_id: storeId, data_completeness: completeness, summary,
+    problems: problems.join("；"), ai_conclusion: problems.length ? `发现 ${problems.length} 项问题：${problems.join("；")}` : "本次读取的产品未发现明显异常",
+    suggestions: problems.length ? "先处理实时数据缺口和异常产品，再扩展到更多产品。" : "保持现有节奏，按周复盘。",
+    metrics: { store_id: storeId, product_count: items.length, products: items }
+  };
+}
+
+async function buildProductAnalysis(env: Env, type: string, productId?: string): Promise<Record<string, unknown>> {
+  const pid = productId || "";
   if (!pid) {
     return { data_completeness: "insufficient", summary: "缺少产品范围，无法分析", problems: "任务未关联产品，且店铺下无可用产品", ai_conclusion: "数据不足", suggestions: "请在任务中指定产品" };
   }
@@ -248,20 +347,35 @@ async function buildAnalysis(env: Env, type: string, productId?: string, storeId
   const forecast = (d.forecast || null) as Record<string, unknown> | null;
   const plans = (d.price_plans || []) as Record<string, unknown>[];
   const comps = (d.competitors || []) as Record<string, unknown>[];
+  const ctx = await getLiveContext(env, pid);
+  const productName = ctx?.productName || s(d.display_name) || s(d.sku) || pid;
+  const liveSnap = ctx ? await live.fetchLiveProduct(env, { productId: pid, storeId: ctx.storeId, asin: ctx.asin, mid: ctx.mid, currency: ctx.currency, include: ["listing", "performance", "profit", "competitor"] }) : null;
   const problems: string[] = [];
   if (!snap) problems.push("缺少库存/销量快照");
   if (!forecast || forecast.available_qty === null) problems.push("库存预测不可用");
   const days = forecast ? n(forecast.days_left) : null;
   if (days !== null && days <= 15) problems.push(`预计可售 ${days.toFixed(1)} 天，存在断货风险`);
   if (snap && n(snap.available_qty) === 0) problems.push("当前无可售库存");
+  if (liveSnap?.errors.length) problems.push(`实时数据缺口：${liveErrorText(liveSnap.errors)}`);
+  if (liveSnap?.listing?.available_qty === 0) problems.push("领星实时可售库存为 0");
+  if (liveSnap?.profit?.gross_profit !== null && liveSnap?.profit?.gross_profit !== undefined && liveSnap.profit.gross_profit < 0) problems.push(`近90天利润为负（${liveSnap.profit.gross_profit} ${liveSnap.profit.currency}）`);
   const activePlan = plans.find((p) => s(p.status) === "active" || s(p.start_date) <= today() && s(p.end_date) >= today());
-  const summary = `${s(d.display_name) || s(d.sku) || pid}：${snap ? `可售 ${n(snap.available_qty) ?? "—"}、14 天日均 ${n(snap.avg_14) ?? "—"}` : "无库存快照"}${forecast ? `，预计 ${n(forecast.days_left)?.toFixed(1) ?? "—"} 天售罄` : ""}${activePlan ? `，当前价格计划 ${activePlan.price} ${activePlan.currency || ""}` : "，无生效价格计划"}`;
+  const summary = `${s(d.display_name) || s(d.sku) || pid}：${liveSnap ? liveSnapshotSummary(liveSnap, ctx!) : snap ? `可售 ${n(snap.available_qty) ?? "—"}、14 天日均 ${n(snap.avg_14) ?? "—"}` : "无库存快照"}${forecast ? `，预计 ${n(forecast.days_left)?.toFixed(1) ?? "—"} 天售罄` : ""}${activePlan ? `，当前价格计划 ${activePlan.price} ${activePlan.currency || ""}` : "，无生效价格计划"}`;
   const conclusion = problems.length ? `发现 ${problems.length} 项风险：${problems.join("；")}` : "当前未发现库存或价格计划的明显异常";
-  const suggestions = problems.length ? "建议先核对最新库存与销量，再决定是否补货、调价或暂停活动。" : "保持现有节奏，按日巡检继续观察。";
+  const suggestions = problems.length ? "建议先核对实时数据缺口与异常项，再决定是否补货、调价或暂停活动。" : "保持现有节奏，按日巡检继续观察。";
   return {
-    type, product_id: pid, data_completeness: snap ? "complete" : "insufficient",
+    type, product_id: pid, product_name: productName, data_completeness: liveSnap ? liveSnap.completeness : snap ? "partial" : "insufficient",
     summary, problems: problems.join("；"), ai_conclusion: conclusion, suggestions,
-    metrics: { snapshot: snap, forecast, competitor_count: comps.length }
+    metrics: {
+      snapshot: snap, forecast, competitor_count: comps.length,
+      live: liveSnap ? {
+        source: "lingxing-mcp", fetched_at: liveSnap.fetched_at, completeness: liveSnap.completeness,
+        listing: liveSnap.listing ? { price: liveSnap.listing.price, available_qty: liveSnap.listing.available_qty, small_rank: liveSnap.listing.small_rank } : null,
+        performance: liveSnap.performance ? { amount: liveSnap.performance.amount, sessions: liveSnap.performance.sessions, buy_box_percentage: liveSnap.performance.buy_box_percentage } : null,
+        profit: liveSnap.profit ? { gross_profit: liveSnap.profit.gross_profit, gross_margin: liveSnap.profit.gross_margin, currency: liveSnap.profit.currency } : null,
+        errors: liveSnap.errors
+      } : null
+    }
   };
 }
 
@@ -339,14 +453,17 @@ export async function runInspection(env: Env, opts: { itemKey?: string; itemId?:
       return { run_id: runId, status: "pending", findings: 1, summary: "数据源待接入" };
     }
     let productIds: string[] = [];
+    const scanLimit = LIVE_KEYS.has(s(item.key)) ? 5 : 20;
+    const oneProductOnly = STORE_LEVEL_LIVE_KEYS.has(s(item.key));
     if (opts.productId) productIds = [opts.productId];
     else if (opts.storeId) {
-      const { results } = await env.DB.prepare("SELECT id FROM product_catalog WHERE store_id=? AND is_active=1 AND node_type!='parent' ORDER BY asin LIMIT 20").bind(opts.storeId).all<{ id: string }>();
+      const { results } = await env.DB.prepare("SELECT id FROM product_catalog WHERE store_id=? AND is_active=1 AND node_type!='parent' ORDER BY asin LIMIT ?").bind(opts.storeId, scanLimit).all<{ id: string }>();
       productIds = (results ?? []).map((r) => r.id);
     } else {
-      const { results } = await env.DB.prepare("SELECT id FROM product_catalog WHERE is_active=1 AND node_type!='parent' ORDER BY last_seen_at DESC LIMIT 20").all<{ id: string }>();
+      const { results } = await env.DB.prepare("SELECT id FROM product_catalog WHERE is_active=1 AND node_type!='parent' ORDER BY last_seen_at DESC LIMIT ?").bind(scanLimit).all<{ id: string }>();
       productIds = (results ?? []).map((r) => r.id);
     }
+    if (oneProductOnly) productIds = productIds.slice(0, 1);
     let findings = 0;
     for (const pid of productIds) {
       const f = await evaluateItem(env, item, pid);
@@ -365,8 +482,125 @@ export async function runInspection(env: Env, opts: { itemKey?: string; itemId?:
   }
 }
 
+const LIVE_KEYS = new Set(["buybox", "profit", "ranking", "inventory_age", "ad_budget", "ad_group", "ad_share", "search_term", "shipment", "promotion_words", "traffic"]);
+const STORE_LEVEL_LIVE_KEYS = new Set(["ad_budget", "ad_group"]);
+
+function itemThreshold(item: Record<string, unknown>, key: string): number | null {
+  return n(item[key]);
+}
+
+async function evaluateLiveItem(env: Env, item: Record<string, unknown>, productIdValue: string, key: string): Promise<{ result: string; actual: unknown; reason?: string; analysis?: string; suggestion?: string }> {
+  const ctx = await getLiveContext(env, productIdValue);
+  if (!ctx || !ctx.asin) return { result: "insufficient", actual: null, reason: "产品缺少 ASIN，无法调用领星 MCP", suggestion: "先同步产品资料" };
+  const checkedAt = nowIso();
+  if (key === "buybox") {
+    const [perf, comp] = await Promise.all([
+      live.fetchPerformance(env, ctx.storeId, ctx.asin, ctx.mid, 30, ctx.currency),
+      live.fetchCompetitor(env, ctx.asin)
+    ]);
+    const p = perf.data, c = comp.data;
+    if (!p && !c) return { result: "insufficient", actual: { errors: [perf.error, comp.error] }, reason: `Buy Box 数据读取失败：${[perf.error?.message, comp.error?.message].filter(Boolean).join("；") || "上游无返回"}`, suggestion: "检查领星 MCP 连接后重试" };
+    const price = c?.buybox_price ?? null;
+    const pct = p?.buy_box_percentage ?? null;
+    const threshold = itemThreshold(item, "warn_threshold");
+    let result = "normal";
+    let reason = "已读取 Buy Box 价格与占比";
+    if (pct === 0) { result = "warning"; reason = "Buy Box 占比为 0"; }
+    else if (threshold !== null && pct !== null && pct < threshold) { result = "warning"; reason = `Buy Box 占比 ${pct}% 低于阈值 ${threshold}%`; }
+    return {
+      result, actual: { buybox_price: price, buybox_percentage: pct, price: p?.amount ?? null, fba_seller_num: c?.fba_seller_num ?? null, fbm_seller_num: c?.fbm_seller_num ?? null, small_rank: c?.small_ranks ?? [], checked_at: checkedAt, completeness: "partial" },
+      reason, analysis: "领星当前可返回 Buy Box 价格、趋势、卖家数量与 Buy Box 占比；未返回购物车归属卖家/是否本店获得购物车，不能判定购物车归属。", suggestion: pct === 0 ? "核对 Listing 价格、配送方式与竞品价格" : "继续观察 Buy Box 占比与价格变化"
+    };
+  }
+  if (key === "profit") {
+    const r = await live.fetchProfit(env, ctx.storeId, ctx.asin, 90, ctx.currency);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得利润字段", suggestion: "确认领星成本、佣金与广告费用是否完整" };
+    const p = r.data;
+    if (p.gross_profit === null || p.gross_margin === null) return { result: "insufficient", actual: { gross_profit: p.gross_profit, gross_margin: p.gross_margin }, reason: "利润字段不完整", suggestion: "补齐成本后重试" };
+    const threshold = itemThreshold(item, "warn_threshold");
+    let result = p.gross_profit < 0 ? "critical" : "normal";
+    let reason = `近90天利润 ${p.gross_profit} ${p.currency}，毛利率 ${(p.gross_margin * 100).toFixed(1)}%（领星口径）`;
+    if (result === "normal" && threshold !== null && p.gross_margin * 100 < threshold) { result = "warning"; reason = `毛利率 ${(p.gross_margin * 100).toFixed(1)}% 低于阈值 ${threshold}%`; }
+    return { result, actual: { gross_profit: p.gross_profit, gross_margin: p.gross_margin, unit_profit: p.unit_profit, amount: p.amount, volume: p.volume, purchase_costs: p.purchase_costs, logistics_costs: p.logistics_costs, fulfillment_fee: p.fulfillment_fee, selling_fee: p.selling_fee, ad_spend: p.ad_spend, currency: p.currency, basis: p.basis, checked_at: checkedAt }, reason, analysis: "按领星订单利润口径汇总销售价、采购成本、物流成本、平台费用与广告费用；不等同于亚马逊官方利润口径。", suggestion: p.gross_profit < 0 ? "优先核对采购、物流、FBA 与广告费用，暂停亏损放量" : "保持成本监控" };
+  }
+  if (key === "ranking") {
+    const r = await live.fetchListing(env, ctx.storeId, ctx.asin);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得小类排名", suggestion: "稍后重试或检查 Listing 是否可读" };
+    const l = r.data;
+    if (!l.small_rank.length) return { result: "insufficient", actual: { asin: l.asin, small_rank: [] }, reason: "上游未返回该 ASIN 所属商品小类排名", suggestion: "稍后重试，不得用自然排名或大类排名代替" };
+    const first = l.small_rank[0];
+    const threshold = itemThreshold(item, "warn_threshold");
+    const result = threshold !== null && first.rank > threshold ? "warning" : "normal";
+    return { result, actual: { asin: l.asin, small_rank: l.small_rank, cate_rank: l.cate_rank, category: first.category, rank: first.rank, checked_at: checkedAt }, reason: `ASIN ${l.asin} 在商品小类「${first.category}」排名 #${first.rank}`, analysis: "小类排名定义为该 ASIN 在其所属商品小类中的排名；本结果不使用自然排名、广告排名或大类排名替代。", suggestion: threshold !== null && first.rank > threshold ? "排查流量、转化与竞品动作" : "保持观察" };
+  }
+  if (key === "inventory_age") {
+    const r = await live.fetchInventoryAge(env, ctx.storeId, ctx.mid, ctx.asin);
+    if (!r.ok || !r.data || !r.data.available) return { result: "insufficient", actual: { error: r.error }, reason: "库龄工具当前返回空数据，无法判断库龄区间", suggestion: "确认该店铺是否开通库龄报表权限；在取得数据前保持待接入" };
+    const buckets = r.data.buckets;
+    const long = buckets.some((b) => /365|360|270|181/.test(b.label) && (b.quantity ?? 0) > 0);
+    return { result: long ? "warning" : "normal", actual: { buckets, checked_at: checkedAt }, reason: long ? "存在 181 天以上库龄库存" : "已读取库龄区间", analysis: "库龄字段按领星返回的区间汇总；区间含义以领星报表为准。", suggestion: long ? "评估长期仓储费与清仓节奏" : "保持观察" };
+  }
+  if (key === "ad_budget" || key === "ad_group") {
+    const r = await live.fetchAds(env, ctx.storeId, ctx.asin, 30);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得广告数据", suggestion: "确认广告账号已授权并绑定该店铺" };
+    const a = r.data;
+    if (key === "ad_budget") {
+      if (!a.campaign_count) return { result: "insufficient", actual: { campaign_count: 0 }, reason: "近30天该 ASIN 没有广告活动记录", suggestion: "确认广告活动是否关联该 ASIN" };
+      const over = a.budget_total !== null && a.spend_total !== null && a.spend_total > a.budget_total;
+      return { result: a.over_budget_count > 0 || over ? "warning" : "normal", actual: { scope: "store", store_id: ctx.storeId, asin_filter_supported: false, campaign_count: a.campaign_count, budget_total: a.budget_total, spend_total: a.spend_total, sales_total: a.sales_total, acos: a.acos, roas: a.roas, over_budget_count: a.over_budget_count, top_campaigns: a.campaigns.slice(0, 3), note: a.note, checked_at: checkedAt }, reason: (a.over_budget_count > 0 || over ? "存在超预算或预算使用异常" : "广告活动预算与花费已读取") + "（店铺级，领星无法按 ASIN 过滤）", analysis: "按店铺活动预算与实际花费对比；领星返回的汇总空行已跳过。该报表不能按 ASIN 隔离。", suggestion: a.over_budget_count > 0 ? "核对超预算活动并调整预算或竞价" : "保持每日预算监控" };
+    }
+    if (!a.group_count) return { result: "insufficient", actual: { group_count: 0 }, reason: "近30天该 ASIN 没有广告组记录", suggestion: "确认广告组是否关联该 ASIN" };
+    const zeroOrder = a.groups.filter((g) => (g.spend ?? 0) > 0 && (g.orders ?? 0) === 0);
+    return { result: zeroOrder.length ? "warning" : "normal", actual: { scope: "store", store_id: ctx.storeId, asin_filter_supported: false, group_count: a.group_count, zero_order_spend_groups: zeroOrder.length, top_groups: a.groups.slice(0, 5), note: a.note, checked_at: checkedAt }, reason: (zeroOrder.length ? `${zeroOrder.length} 个广告组有花费但无订单` : "广告组曝光、点击、花费与转化已读取") + "（店铺级，领星无法按 ASIN 过滤）", analysis: "按店铺广告组汇总曝光、点击、花费、订单、ACOS、ROAS；不调整广告，不能声称按 ASIN 隔离。", suggestion: zeroOrder.length ? "检查搜索词与否定词，必要时降低无效花费" : "保持观察" };
+  }
+  if (key === "ad_share") {
+    const r = await live.fetchPerformance(env, ctx.storeId, ctx.asin, ctx.mid, 30, ctx.currency);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得销售与广告字段", suggestion: "稍后重试" };
+    const p = r.data;
+    if (p.amount === null || p.amount <= 0) return { result: "insufficient", actual: { amount: p.amount, ad_sales: p.ad_sales, ad_spend: p.ad_spend }, reason: "总销售额为 0，ACOS/TACOS 无法计算", suggestion: "确认统计周期内是否有成交" };
+    const adSales = p.ad_sales ?? 0, spend = p.ad_spend ?? 0;
+    const acos = adSales ? spend / adSales : null;
+    const tacos = spend / p.amount;
+    const adShare = adSales / p.amount;
+    const threshold = itemThreshold(item, "warn_threshold");
+    const result = threshold !== null && tacos * 100 > threshold ? "warning" : "normal";
+    return { result, actual: { amount: p.amount, ad_sales: adSales, ad_spend: spend, acos, tacos, ad_sales_share: adShare, formulas: { acos: "广告花费/广告销售额", tacos: "广告花费/总销售额", ad_sales_share: "广告销售额/总销售额" }, checked_at: checkedAt }, reason: `ACOS ${acos === null ? "—" : `${(acos * 100).toFixed(1)}%`}，TACOS ${(tacos * 100).toFixed(1)}%，广告销售占比 ${(adShare * 100).toFixed(1)}%`, analysis: "ACOS、TACOS、广告销售占比均按本次 MCP 返回字段现场计算；字段缺失时不输出确定值。", suggestion: threshold !== null && tacos * 100 > threshold ? "检查广告花费结构与自然流量" : "保持观察" };
+  }
+  if (key === "search_term") {
+    if (!ctx.parentAsin) return { result: "insufficient", actual: { parent_asin: null }, reason: "缺少父 ASIN，无法按产品过滤搜索词", suggestion: "先同步父子 ASIN 关系" };
+    const r = await live.fetchSearchTerms(env, ctx.storeId, ctx.parentAsin, 30);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得搜索词报告", suggestion: "确认广告账号授权与日期范围" };
+    if (!r.data.terms.length) return { result: "insufficient", actual: { total: 0, scope: r.data.scope }, reason: "近30天没有搜索词记录", suggestion: "确认广告活动是否投放搜索词" };
+    const waste = r.data.terms.filter((t) => (t.spend ?? 0) > 0 && (t.orders ?? 0) === 0);
+    return { result: waste.length ? "warning" : "normal", actual: { total: r.data.total, sample_count: r.data.terms.length, waste_count: waste.length, top_terms: r.data.terms.slice(0, 5), scope: r.data.scope, checked_at: checkedAt }, reason: waste.length ? `${waste.length} 个搜索词有花费无订单` : "已读取搜索词表现", analysis: "搜索词报告中的 searchrank 是搜索词报告排名字段，不能等同于自然排名。", suggestion: waste.length ? "检查搜索词相关性并添加否定词" : "保持观察" };
+  }
+  if (key === "shipment") {
+    const r = await live.fetchShipments(env, ctx.storeId, ctx.mid, ctx.asin);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得货件数据", suggestion: "稍后重试" };
+    if (!r.data.length) return { result: "insufficient", actual: { shipments: 0 }, reason: "近120天没有该 ASIN 的货件记录", suggestion: "确认货件是否已创建或是否属于其他店铺" };
+    const overdue = r.data.filter((x) => !x.closed && x.expected_end && x.expected_end < today());
+    return { result: overdue.length ? "warning" : "normal", actual: { count: r.data.length, overdue: overdue.length, shipments: r.data.slice(0, 5), checked_at: checkedAt }, reason: overdue.length ? `${overdue.length} 个货件预计送达日期已过且未关闭` : "已读取货件状态与预计送达", analysis: "按货件状态、预计送达、签收数量判断；部分货件无 expected_arrival_date，缺失时不推断。", suggestion: overdue.length ? "联系物流核对延误并更新预计到仓" : "保持跟踪" };
+  }
+  if (key === "promotion_words") {
+    const r = await live.fetchKeywordRanking(env, ctx.asin);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得关键词监控数据", suggestion: "稍后重试" };
+    if (!r.data.tracked || !r.data.keyword_count) return { result: "insufficient", actual: { tracked: false, keyword_count: 0 }, reason: "该 ASIN 未加入领星关键词监控", suggestion: "先在领星添加关键词监控" };
+    return { result: "normal", actual: { tracked: true, keyword_count: r.data.keyword_count, note: "仅有监控词数量，上游未返回逐词自然排名", checked_at: checkedAt }, reason: `已监控 ${r.data.keyword_count} 个关键词`, analysis: "当前只能确认监控词数量，不能输出逐词自然排名。", suggestion: "如需逐词排名，需领星提供对应字段" };
+  }
+  if (key === "traffic") {
+    const r = await live.fetchPerformance(env, ctx.storeId, ctx.asin, ctx.mid, 30, ctx.currency);
+    if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得流量字段", suggestion: "稍后重试" };
+    const p = r.data;
+    if (p.sessions === null && p.sessions_total === null) return { result: "insufficient", actual: { sessions: null }, reason: "上游未返回会话/流量字段", suggestion: "确认业务报告权限" };
+    const sessions = p.sessions ?? p.sessions_total ?? 0;
+    return { result: sessions === 0 ? "warning" : "normal", actual: { sessions, sessions_total: p.sessions_total, page_views: p.page_views, buy_box_percentage: p.buy_box_percentage, ad_sales: p.ad_sales, amount: p.amount, ad_sales_share: p.amount ? (p.ad_sales ?? 0) / p.amount : null, note: "领星未提供自然流量/广告流量拆分字段，不能输出流量来源结构", checked_at: checkedAt }, reason: sessions === 0 ? "近30天会话数为 0" : `近30天会话 ${sessions}`, analysis: "只展示总流量、Buy Box 占比与广告销售占比；没有自然/广告流量拆分字段。", suggestion: sessions === 0 ? "检查 Listing 是否在售、广告与流量入口" : "保持观察" };
+  }
+  return { result: "pending", actual: null, reason: "该巡检项需要新的数据源", suggestion: "接入数据源后启用" };
+}
+
 async function evaluateItem(env: Env, item: Record<string, unknown>, productId: string): Promise<{ result: string; actual: unknown; reason?: string; analysis?: string; suggestion?: string } | null> {
   const key = s(item.key);
+  if (LIVE_KEYS.has(key)) return await evaluateLiveItem(env, item, productId, key);
   const snaps = await latestSnapshots(env, productId, 2);
   const latest = snaps[0] || null;
   const prev = snaps[1] || null;
@@ -647,81 +881,407 @@ export interface AssistantInput {
   start_date?: string; end_date?: string; discount_pct?: number; store_id?: string;
 }
 
-export async function assistantMessage(env: Env, input: AssistantInput): Promise<Record<string, unknown>> {
+export interface TaskPreview {
+  name: string; task_type: string; description: string; scope_type: "store" | "product" | "global";
+  store_id: string; product_id: string; trigger_mode: "schedule" | "manual" | "hybrid";
+  frequency: "once" | "daily" | "weekly" | "monthly"; schedule_time: string; schedule_day: number | null;
+  run_date: string | null; timezone: string; data_source: string; config_json: Record<string, unknown>;
+}
+
+const STORE_WORDS: { re: RegExp; code: string }[] = [
+  { re: /英国|UK|United Kingdom/i, code: "UK" }, { re: /美国|US|United States/i, code: "US" },
+  { re: /德国|DE|Germany/i, code: "DE" }, { re: /法国|FR|France/i, code: "FR" },
+  { re: /意大利|IT|Italy/i, code: "IT" }, { re: /西班牙|ES|Spain/i, code: "ES" },
+  { re: /荷兰|NL|Netherlands/i, code: "NL" }, { re: /瑞典|SE|Sweden/i, code: "SE" },
+  { re: /波兰|PL|Poland/i, code: "PL" }, { re: /比利时|BE|Belgium/i, code: "BE" },
+  { re: /爱尔兰|IE|Ireland/i, code: "IE" }, { re: /土耳其|TR|Turkey/i, code: "TR" },
+  { re: /阿联酋|AE|UAE/i, code: "AE" }, { re: /沙特|SA|Saudi/i, code: "SA" },
+  { re: /加拿大|CA|Canada/i, code: "CA" }, { re: /墨西哥|MX|Mexico/i, code: "MX" },
+  { re: /巴西|BR|Brazil/i, code: "BR" }, { re: /日本|JP|Japan/i, code: "JP" },
+  { re: /澳大利亚|澳洲|AU|Australia/i, code: "AU" }
+];
+
+function storeCountryFromMessage(message: string): string | null {
+  for (const x of STORE_WORDS) if (x.re.test(message)) return x.code;
+  return null;
+}
+
+async function resolveStore(env: Env, message: string, storeId?: string): Promise<{ row: Record<string, unknown> | null; candidates: Record<string, unknown>[] }> {
+  if (storeId) {
+    const row = await env.DB.prepare("SELECT * FROM product_stores WHERE store_id=?").bind(storeId).first<Record<string, unknown>>();
+    return { row: row || null, candidates: [] };
+  }
+  const code = storeCountryFromMessage(message);
+  const { results } = await env.DB.prepare("SELECT * FROM product_stores ORDER BY store_name").all<Record<string, unknown>>();
+  const rows = results ?? [];
+  if (!code) return { row: null, candidates: rows };
+  const matched = rows.filter((r) => s(r.country_code).toUpperCase() === code);
+  if (matched.length === 1) return { row: matched[0], candidates: [] };
+  const byName = matched.filter((r) => message.includes(s(r.store_name)));
+  if (byName.length === 1) return { row: byName[0], candidates: [] };
+  return { row: null, candidates: matched };
+}
+
+async function withStoreNames(env: Env, items: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+  const ids = [...new Set(items.map((x) => s(x.store_id)).filter(Boolean))];
+  if (!ids.length) return items;
+  const { results } = await env.DB.prepare(`SELECT store_id,store_name,country_code FROM product_stores WHERE store_id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<Record<string, unknown>>();
+  const map = new Map((results ?? []).map((x) => [s(x.store_id), x]));
+  return items.map((x) => ({ ...x, store_name: s(map.get(s(x.store_id))?.store_name), country_code: s(map.get(s(x.store_id))?.country_code) }));
+}
+
+function detectIntent(text: string): string {
+  const t = text.toLowerCase();
+  if (/(确认|确定|写入|执行|可以|同意)/.test(t) && /(任务|计划|方案|创建|写入)/.test(t)) return "confirm";
+  if (/(每周|每天|每月|定时|任务|分析一次|自动分析|定期)/.test(t) && /(帮我|创建|安排|设置|建立|生成|分析|巡检)/.test(t)) return "task";
+  if (/(计划|方案|黑五|网一|圣诞|活动|促销|折扣|定价|报名|备货)/.test(t)) return "plan";
+  if (/(库存|断货|可售|补货)/.test(t)) return "inventory";
+  if (/(排名|小类)/.test(t)) return "rank";
+  if (/(利润|毛利|成本|佣金|广告费)/.test(t)) return "profit";
+  if (/(buy\s*box|购物车)/i.test(t)) return "buybox";
+  if (/(广告|acos|tacos|roas|预算|搜索词|关键词)/i.test(t)) return "ads";
+  if (/(货件|物流|入仓|送达)/.test(t)) return "shipment";
+  if (/(流量|会话|访问|session)/i.test(t)) return "traffic";
+  if (/(推广词|监控词)/.test(t)) return "promotion_words";
+  return "overview";
+}
+
+function parseTaskPreview(message: string, store: Record<string, unknown>, product: Record<string, unknown> | null, storeName: string, productName: string): TaskPreview {
+  const t = message;
+  let frequency: TaskPreview["frequency"] = "weekly";
+  if (/每天|每日/.test(t)) frequency = "daily";
+  else if (/每月/.test(t)) frequency = "monthly";
+  else if (/一次|单次|今天|明天/.test(t) && !/每周|每天|每月/.test(t)) frequency = "once";
+  let scheduleDay: number | null = null;
+  if (frequency === "weekly") {
+    const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    const idx = days.findIndex((d) => t.includes(d));
+    scheduleDay = idx >= 0 ? idx : 1;
+  } else if (frequency === "monthly") {
+    const m = t.match(/(\d{1,2})\s*(号|日)/);
+    scheduleDay = m ? clamp(Number(m[1]), 1, 28) : 1;
+  }
+  const tm = t.match(/(上午|下午|晚上)?\s*(\d{1,2})[:：点](\d{1,2})?/);
+  let hour = 9, minute = 0;
+  if (tm) {
+    hour = Number(tm[2]);
+    minute = Number(tm[3] || 0);
+    if (tm[1] === "下午" || tm[1] === "晚上") hour = hour < 12 ? hour + 12 : hour;
+  }
+  const scheduleTime = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  const country = s(store.country_code).toUpperCase();
+  const timezone = country === "UK" ? "Europe/London" : ["US", "CA", "MX", "BR"].includes(country) ? "America/New_York" : country === "JP" ? "Asia/Tokyo" : "Asia/Shanghai";
+  const isStoreScope = !product && /(所有|全部|全店|主推款|店铺|站点|英国站|美国站)/.test(t);
+  const scope: TaskPreview["scope_type"] = product ? "product" : isStoreScope ? "store" : "store";
+  const name = `${frequency === "weekly" ? `每周${["日", "一", "二", "三", "四", "五", "六"][scheduleDay ?? 1]}` : frequency === "daily" ? "每天" : frequency === "monthly" ? `每月${scheduleDay ?? 1}日` : "单次"} ${scheduleTime} ${product ? productName : storeName}经营分析`;
+  return {
+    name: name.slice(0, 80), task_type: "business_analysis",
+    description: `通过领星 MCP 实时读取${product ? "该产品" : "店铺产品"}数据，结合 AI-1 知识库输出经营分析；每次执行现场查询，不保存 MCP 原始报文。`,
+    scope_type: scope, store_id: s(store.store_id), product_id: product ? s(product.id) : "",
+    trigger_mode: "schedule", frequency, schedule_time: scheduleTime, schedule_day: scheduleDay,
+    run_date: frequency === "once" ? today() : null, timezone, data_source: "lingxing-mcp-live",
+    config_json: { live: true, max_products: 5, analysis_target: scope === "store" ? "store_products" : "single_product", save_raw_payload: false }
+  };
+}
+
+function planDates(message: string): { start: string; end: string; assumption: string } {
+  const range = message.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}).{0,6}(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})/);
+  const fmt = (x: string) => x.replace(/[/.]/g, "-").replace(/-(\d)(?=-|$)/g, "-0$1");
+  if (range) return { start: fmt(range[1]), end: fmt(range[2]), assumption: "使用消息中明确日期" };
+  if (/黑五|black friday/i.test(message)) {
+    const y = new Date().getUTCFullYear();
+    let thanksgiving = new Date(Date.UTC(y, 10, 1));
+    while (thanksgiving.getUTCDay() !== 4) thanksgiving.setUTCDate(thanksgiving.getUTCDate() + 1);
+    thanksgiving.setUTCDate(thanksgiving.getUTCDate() + 22);
+    if (thanksgiving.getTime() < Date.now()) thanksgiving.setUTCFullYear(y + 1);
+    const start = thanksgiving.toISOString().slice(0, 10);
+    const end = addDays(start, 3);
+    return { start, end, assumption: "未指定日期，按黑五（11月第四个星期四次日）规则推算，可修改" };
+  }
+  if (/圣诞/.test(message)) {
+    const y = new Date().getUTCFullYear();
+    let start = `${y}-12-20`;
+    if (Date.parse(`${start}T00:00:00Z`) < Date.now()) start = `${y + 1}-12-20`;
+    return { start, end: addDays(start, 6), assumption: "未指定日期，按圣诞前 6 天窗口，可修改" };
+  }
+  if (/未来两周|两周/.test(message)) return { start: addDays(today(), 1), end: addDays(today(), 14), assumption: "按未来两周窗口，可修改" };
+  return { start: addDays(today(), 1), end: addDays(today(), 14), assumption: "未指定日期，暂按未来 14 天草案，可修改" };
+}
+
+async function getSession(env: Env, id: string): Promise<Record<string, unknown> | null> {
+  return await env.DB.prepare("SELECT * FROM ai_assistant_sessions WHERE id=?").bind(id).first<Record<string, unknown>>();
+}
+
+async function updateSession(env: Env, id: string, patch: { product_id?: string; store_id?: string; context?: Record<string, unknown>; title?: string }): Promise<void> {
+  const cur = await getSession(env, id);
+  if (!cur) return;
+  const context = { ...parseJson<Record<string, unknown>>(cur.context_json, {}), ...(patch.context || {}) };
+  await env.DB.prepare("UPDATE ai_assistant_sessions SET product_id=?,store_id=?,context_json=?,title=?,updated_at=? WHERE id=?")
+    .bind(patch.product_id || cur.product_id || null, patch.store_id || cur.store_id || null, json(context), patch.title || cur.title || "运营咨询", nowIso(), id).run();
+}
+
+async function addAssistantMessage(env: Env, sessionId: string, content: string, citations: Record<string, unknown>[] = [], toolCalls: Record<string, unknown>[] = []): Promise<void> {
+  await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,tool_calls_json,created_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(uid("amsg"), sessionId, "assistant", content, json(citations), toolCalls.length ? json(toolCalls) : null, nowIso()).run();
+}
+
+async function resolveProductForChat(env: Env, input: AssistantInput, session: Record<string, unknown>): Promise<{ product: Record<string, unknown> | null; candidates: Record<string, unknown>[]; usedContext: boolean }> {
+  if (input.product_id) {
+    const row = await env.DB.prepare("SELECT * FROM product_catalog WHERE id=?").bind(input.product_id).first<Record<string, unknown>>();
+    return { product: row || null, candidates: [], usedContext: false };
+  }
+  const ctx = parseJson<Record<string, unknown>>(session.context_json, {});
+  const explicitAsin = input.message.match(/\b[A-Z0-9]{10}\b/);
+  if (explicitAsin) {
+    const rows = await env.DB.prepare("SELECT * FROM product_catalog WHERE asin=? AND is_active=1 ORDER BY store_id LIMIT 10").bind(explicitAsin[0].toUpperCase()).all<Record<string, unknown>>();
+    const list = await withStoreNames(env, rows.results ?? []);
+    if (list.length === 1) return { product: list[0], candidates: [], usedContext: false };
+    if (list.length > 1) return { product: null, candidates: list, usedContext: false };
+  }
+  const found = await withStoreNames(env, await findProducts(env, input.message, input.store_id));
+  if (found.length === 1) return { product: found[0], candidates: [], usedContext: false };
+  if (found.length > 1) return { product: null, candidates: found, usedContext: false };
+  const pronoun = /(它|这个产品|该产品|此产品|刚才|上述|同款|这款)/.test(input.message);
+  if (pronoun && ctx.product_id) {
+    const row = await env.DB.prepare("SELECT * FROM product_catalog WHERE id=?").bind(s(ctx.product_id)).first<Record<string, unknown>>();
+    if (row) return { product: row, candidates: [], usedContext: true };
+  }
+  return { product: null, candidates: [], usedContext: false };
+}
+
+function candidatesText(candidates: Record<string, unknown>[]): string {
+  if (!candidates.length) return "没有找到匹配产品。";
+  return `找到 ${candidates.length} 个匹配产品，请先选择具体产品：\n` + candidates.map((c, i) => `${i + 1}. ${s(c.display_name) || s(c.sku) || s(c.asin)}｜${s(c.store_name) || s(c.store_id)}｜ASIN ${s(c.asin) || "—"}｜SKU ${s(c.sku) || "—"}｜ID ${s(c.id)}`).join("\n");
+}
+
+function liveToolCalls(snap: live.LiveProductSnapshot): Record<string, unknown>[] {
+  const calls: Record<string, unknown>[] = [];
+  const push = (tool: string, ok: boolean, section: string) => calls.push({ tool: `lingxing-mcp.${tool}`, section, status: ok ? "ok" : "failed" });
+  push("erp_listing", !!snap.listing, "listing");
+  push("query_product_performance_asin_lists", !!snap.performance, "performance");
+  push("query_order_profit_list", !!snap.profit, "profit");
+  push("ad_campaign_report", !!snap.ads, "ads");
+  push("query_erp_competitive_monitor", !!snap.competitor, "buybox");
+  push("get_fba_shipment_list", !!snap.shipments, "shipment");
+  push("query_erp_keyword_ranking_asin", !!snap.keyword, "promotion_words");
+  push("business_dashboard_stock_age", !!snap.inventory_age, "inventory_age");
+  return calls;
+}
+
+function formatLiveAnswer(ctx: LiveProductContext, snap: live.LiveProductSnapshot, intent: string): string {
+  const lines: string[] = [`**${ctx.productName}**｜${ctx.storeName || ctx.storeId}｜ASIN ${ctx.asin}`];
+  const l = snap.listing, p = snap.performance, pf = snap.profit, a = snap.ads, c = snap.competitor, ship = snap.shipments, kw = snap.keyword;
+  if (intent === "rank") {
+    if (l?.small_rank.length) lines.push(`小类排名：${l.small_rank.map((x) => `${x.category} #${x.rank}`).join("；")}`, `数据更新时间：${l.fetched_at}`);
+    else lines.push("小类排名：数据不足。领星本次未返回该 ASIN 所属商品小类排名，不能用自然排名或大类排名代替。");
+  } else if (intent === "inventory") {
+    if (l) lines.push(`可售库存：${l.available_qty ?? "—"}；在途：${l.inbound_qty ?? "—"}；预留：${l.reserved_qty ?? "—"}`, `近 7 / 14 / 30 天销量：${l.sales_7 ?? "—"} / ${l.sales_14 ?? "—"} / ${l.sales_30 ?? "—"}`);
+    else lines.push("库存：数据不足，领星 Listing 未返回可售库存字段。");
+  } else if (intent === "profit") {
+    if (pf && pf.gross_profit !== null) lines.push(`近90天利润：${pf.gross_profit} ${pf.currency}；毛利率：${pf.gross_margin === null ? "—" : `${(pf.gross_margin * 100).toFixed(1)}%`}`, `采购成本：${pf.purchase_costs ?? "—"}；物流成本：${pf.logistics_costs ?? "—"}；FBA 费用：${pf.fulfillment_fee ?? "—"}；平台佣金：${pf.selling_fee ?? "—"}；广告费：${pf.ad_spend ?? "—"}`, `口径：${pf.basis}（领星 ERP 成本口径，不等同亚马逊官方利润）`, `数据更新时间：${pf.fetched_at}`);
+    else lines.push("利润：数据不足。缺少成本、佣金或广告费用字段，不能按售价和销量推测利润。");
+  } else if (intent === "ads") {
+    if (a) lines.push(`近30天广告活动（店铺级）：${a.campaign_count} 个；广告组（店铺级，取花费前 ${a.group_count} 个）：${a.group_count} 个`, `预算合计：${a.budget_total ?? "—"}；花费：${a.spend_total ?? "—"}；广告销售额：${a.sales_total ?? "—"}；ACOS：${a.acos === null ? "—" : `${(a.acos * 100).toFixed(1)}%`}；ROAS：${a.roas ?? "—"}`, `超预算活动：${a.over_budget_count} 个`, "说明：领星广告活动/广告组报表当前不能按 ASIN 过滤，以上为店铺级数据，不能声称已按 ASIN 隔离。", `数据更新时间：${a.fetched_at}`);
+    else lines.push("广告：数据不足或该店铺广告账号未授权。");
+    if (p && p.tacos !== null) lines.push(`TACOS：${(p.tacos * 100).toFixed(1)}%（广告花费/总销售额）`);
+  } else if (intent === "buybox") {
+    if (c) lines.push(`Buy Box 价格：${c.buybox_price ?? "—"} ${c.currency}；初始价：${c.init_buybox_price ?? "—"}`, `Buy Box 占比：${p?.buy_box_percentage ?? "—"}%`, `卖家数量：FBA ${c.fba_seller_num ?? "—"} / FBM ${c.fbm_seller_num ?? "—"}`, `说明：领星未返回购物车归属卖家/是否本店获得购物车，不能判定归属。`, `数据更新时间：${c.fetched_at}`);
+    else lines.push("Buy Box：数据不足。");
+  } else if (intent === "shipment") {
+    if (ship?.length) {
+      lines.push(`近120天货件：${ship.length} 个`);
+      for (const x of ship.slice(0, 3)) lines.push(`- ${x.shipment_id}｜${x.status}｜预计 ${x.expected_start || "—"} 至 ${x.expected_end || "—"}｜入仓 ${x.destination || "—"}`);
+    } else lines.push("货件：近120天没有该 ASIN 的货件记录，或数据不足。");
+  } else if (intent === "promotion_words") {
+    if (kw?.tracked) lines.push(`关键词监控：已监控 ${kw.keyword_count ?? "—"} 个词`, "说明：领星当前只返回监控词数量，没有逐词自然排名，不能输出“关键词自然排名第 N”。");
+    else lines.push("推广词：该 ASIN 未加入领星关键词监控，无法输出逐词排名。");
+  } else if (intent === "traffic") {
+    if (p) lines.push(`近30天会话：${p.sessions ?? p.sessions_total ?? "—"}；浏览量：${p.page_views ?? "—"}；Buy Box 占比：${p.buy_box_percentage ?? "—"}%`, `广告销售额：${p.ad_sales ?? "—"}；总销售额：${p.amount ?? "—"}；广告销售占比：${p.amount ? `${(((p.ad_sales ?? 0) / p.amount) * 100).toFixed(1)}%` : "—"}`, "说明：领星未提供自然流量/广告流量拆分字段，不能输出流量来源结构。");
+    else lines.push("流量：数据不足，领星未返回会话字段。");
+  } else {
+    if (l) lines.push(`售价：${l.price ?? "—"} ${l.currency || ctx.currency}；可售库存：${l.available_qty ?? "—"}；评分：${l.rating ?? "—"}（${l.reviews ?? "—"} 评）`, `小类排名：${l.small_rank.length ? l.small_rank.map((x) => `${x.category} #${x.rank}`).join("；") : "—"}`);
+    if (p) lines.push(`近30天销售额：${p.amount ?? "—"}；会话：${p.sessions ?? "—"}；Buy Box 占比：${p.buy_box_percentage ?? "—"}%；ACOS：${p.acos === null ? "—" : `${(p.acos * 100).toFixed(1)}%`}`);
+    if (pf && pf.gross_profit !== null) lines.push(`近90天利润：${pf.gross_profit} ${pf.currency}；毛利率：${pf.gross_margin === null ? "—" : `${(pf.gross_margin * 100).toFixed(1)}%`}（领星口径）`);
+    if (a) lines.push(`近30天广告花费：${a.spend_total ?? "—"}；广告销售额：${a.sales_total ?? "—"}；超预算活动：${a.over_budget_count} 个`);
+  }
+  lines.push(`数据来源：领星 MCP 实时读取｜本次读取时间：${snap.fetched_at}｜完整度：${snap.completeness}`);
+  if (snap.errors.length) lines.push(`缺失/失败字段：${liveErrorText(snap.errors)}`);
+  lines.push("说明：以上为本次 MCP 返回数据，未写入 AI-1 数据库；不会自动修改亚马逊售价、广告或库存。");
+  return lines.join("\n");
+}
+
+export async function assistantChat(env: Env, input: AssistantInput): Promise<Record<string, unknown>> {
+  const message = (input.message || "").trim();
+  if (!message) throw new Error("MESSAGE_REQUIRED");
   const ts = nowIso();
   let sessionId = input.session_id || "";
-  if (sessionId) {
-    const exists = await env.DB.prepare("SELECT id FROM ai_assistant_sessions WHERE id=?").bind(sessionId).first();
-    if (!exists) sessionId = "";
-  }
-  if (!sessionId) {
+  let session = sessionId ? await getSession(env, sessionId) : null;
+  if (!session) {
     sessionId = uid("ases");
     await env.DB.prepare("INSERT INTO ai_assistant_sessions (id,title,product_id,store_id,context_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-      .bind(sessionId, input.message.slice(0, 40) || "运营咨询", input.product_id || null, input.store_id || null, json({ goal: input.goal, activity_type: input.activity_type }), ts, ts).run();
+      .bind(sessionId, message.slice(0, 40) || "运营咨询", input.product_id || null, input.store_id || null, json({ goal: input.goal, activity_type: input.activity_type }), ts, ts).run();
+    session = await getSession(env, sessionId);
   }
   await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,created_at) VALUES (?,?,?,?,?)")
-    .bind(uid("amsg"), sessionId, "user", input.message, ts).run();
+    .bind(uid("amsg"), sessionId, "user", message, ts).run();
+  const ctx = parseJson<Record<string, unknown>>(session?.context_json, {});
+  const intent = detectIntent(message);
 
-  let productId = input.product_id || "";
-  if (!productId) {
-    const candidates = await findProducts(env, input.message, input.store_id);
-    if (candidates.length > 1) {
-      const text = `找到 ${candidates.length} 个匹配产品，请先选择具体产品：` + candidates.map((c) => `${s(c.display_name) || s(c.sku)}（${s(c.id)}）`).join("；");
-      await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,created_at) VALUES (?,?,?,?,?,?)")
-        .bind(uid("amsg"), sessionId, "assistant", text, json([]), nowIso()).run();
-      return { session_id: sessionId, reply: text, candidates };
+  if (intent === "confirm") {
+    if (ctx.pending_task) {
+      const result = await confirmTaskPreview(env, sessionId);
+      return { session_id: sessionId, reply: `已创建任务：${s((result.task as Record<string, unknown>)?.name)}。可在任务中心查看、修改、暂停或恢复。`, task: result.task, action: "task_created" };
     }
-    if (candidates.length === 1) productId = s(candidates[0].id);
-  }
-  if (!productId) {
-    const text = "缺少产品上下文。请在页面上选择产品，或使用人工品名 / SKU / ASIN 精确指定。";
-    await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,created_at) VALUES (?,?,?,?,?,?)")
-      .bind(uid("amsg"), sessionId, "assistant", text, json([]), nowIso()).run();
-    return { session_id: sessionId, reply: text };
-  }
-  const detail = await ops.getProductDetail(env, productId, 14) as Record<string, unknown> | null;
-  if (!detail) throw new Error("PRODUCT_NOT_FOUND");
-  const product = (detail.product || {}) as Record<string, unknown>;
-  const pName = s(product.display_name) || s(product.sku) || productId;
-  const storeId = s(product.store_id) || input.store_id || "";
-  const snap = (detail.snapshot || null) as Record<string, unknown> | null;
-  const forecast = (detail.forecast || null) as Record<string, unknown> | null;
-  const knowledge = await searchKnowledge(env, `${input.activity_type || ""} ${input.goal || ""} ${input.message}`, { productId, limit: 8 });
-  const citations = knowledge.citations;
-  const conflicts = await knowledgeConflicts(env, { site: s(product.marketplace) || undefined, activityType: input.activity_type });
-  const ruleCheck = await checkRuleConstraints(env, { site: s(product.marketplace) || undefined, activityType: input.activity_type, discountPct: Number(input.discount_pct ?? 15) });
-  const violations = ruleCheck.violations;
-  const warnings: string[] = ["缺少真实成本、佣金与广告费用，利润底线 min_margin 未设置，无法校验利润；不得据此直接执行真实改价。", ...ruleCheck.warnings, ...violations.map((v) => `规则违规：${v}`)];
-
-  if (!input.start_date || !input.end_date) {
-    const text = `已识别产品「${pName}」。当前可售 ${snap ? n(snap.available_qty) ?? "—" : "无数据"}，14 天日均 ${snap ? n(snap.avg_14) ?? "—" : "—"}，预计可售 ${forecast ? (n(forecast.days_left)?.toFixed(1) ?? "无法预测") : "无预测"} 天。\n\n要生成可执行的运营计划，请补充活动开始日期、结束日期和折扣比例。已检索 ${citations.length} 篇已发布知识。`;
-    await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,created_at) VALUES (?,?,?,?,?,?)")
-      .bind(uid("amsg"), sessionId, "assistant", text, json(citations), nowIso()).run();
-    return { session_id: sessionId, reply: text, citations, product: { id: productId, display_name: pName, sku: product.sku || null } };
+    if (ctx.pending_plan_id) {
+      const result = await confirmPlan(env, s(ctx.pending_plan_id));
+      await addAssistantMessage(env, sessionId, `计划 ${s(ctx.pending_plan_id)} 写入结果：成功 ${result.success ?? 0} 项，失败 ${result.failed ?? 0} 项。状态：${s(result.status)}。`);
+      return { session_id: sessionId, reply: `计划写入结果：成功 ${result.success ?? 0} 项，失败 ${result.failed ?? 0} 项。`, plan_result: result };
+    }
+    return { session_id: sessionId, reply: "当前没有待确认的任务或计划。请先生成计划或任务预览。" };
   }
 
-  const reference = await latestPrice(env, productId);
-  const referencePrice = n(reference?.price) ?? n(snap?.price);
-  if (referencePrice === null || referencePrice <= 0) {
-    const text = "缺少真实参考价（listing_price），无法制定价格计划。请先同步产品数据或补充实际售价。";
-    await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,created_at) VALUES (?,?,?,?,?,?)")
-      .bind(uid("amsg"), sessionId, "assistant", text, json(citations), nowIso()).run();
-    return { session_id: sessionId, reply: text, citations };
+  if (intent === "task") {
+    const storeRes = await resolveStore(env, message, input.store_id);
+    if (!storeRes.row) {
+      const text = storeRes.candidates.length
+        ? `找到多个可选店铺，请先指定店铺：\n${storeRes.candidates.map((x) => `- ${s(x.store_name)}（${s(x.store_id)}，${s(x.country_code)}）`).join("\n")}`
+        : "请先指定店铺，例如“英国站”或具体店铺名称。";
+      await addAssistantMessage(env, sessionId, text);
+      return { session_id: sessionId, reply: text, stores: storeRes.candidates };
+    }
+    const prod = await resolveProductForChat(env, input, session ?? {});
+    if (prod.candidates.length > 1) {
+      const text = candidatesText(prod.candidates);
+      await updateSession(env, sessionId, { context: { candidate_ids: prod.candidates.map((c) => s(c.id)), last_intent: "task" } });
+      await addAssistantMessage(env, sessionId, text);
+      return { session_id: sessionId, reply: text, candidates: prod.candidates, action: "select_product" };
+    }
+    const product = prod.product;
+    const preview = parseTaskPreview(message, storeRes.row, product, s(storeRes.row.store_name), s(product?.display_name) || s(product?.sku) || s(product?.asin) || "");
+    await updateSession(env, sessionId, { product_id: product ? s(product.id) : undefined, store_id: s(storeRes.row.store_id), context: { pending_task: preview, last_intent: "task" } });
+    const text = `已生成任务预览，尚未写入任务中心：\n\n- 任务名称：${preview.name}\n- 类型：经营分析\n- 范围：${preview.scope_type === "product" ? `产品 ${s(product?.display_name) || s(product?.sku)}` : `店铺 ${s(storeRes.row.store_name)} 的产品（每次最多 ${preview.config_json.max_products} 个）`}\n- 频率：${preview.frequency}｜执行时间：${preview.schedule_time}｜业务时区：${preview.timezone}\n- 数据方式：执行时现场调用领星 MCP，不提前同步、不保存原始报文\n\n请确认后点击「确认创建任务」；确认前不会写入。`;
+    await addAssistantMessage(env, sessionId, text, [], [{ tool: "ai1.task.preview", status: "ok" }]);
+    return { session_id: sessionId, reply: text, task_preview: preview, action: "task_preview" };
   }
-  const discount = clamp(Number(input.discount_pct ?? 15), 0, 90);
-  const plan = await createPlan(env, {
-    sessionId, productId, storeId, detail, productName: pName, referencePrice,
-    referenceSource: s(reference?.source) || "product_inventory_snapshots",
-    referenceObservedAt: s(reference?.observed_at) || s(snap?.observed_at) || "",
-    referenceType: s(reference?.price_type) || "listing",
-    activityType: input.activity_type || "promotion", startDate: input.start_date, endDate: input.end_date,
-    discountPct: discount, goal: input.goal || input.message, citations, ruleViolations: ruleCheck.violations
-  });
-  if (conflicts.length) warnings.push(`检测到 ${conflicts.length} 组知识规则冲突，请先人工确认适用范围。`);
-  const reply = `已生成运营计划草案 v${plan.version_no}（尚未写入日历）。\n\n${plan.summary}\n\n风险提示：\n- ${warnings.join("\n- ")}\n\n请确认后点击「确认写入日历」；确认前不会创建正式运营事件。`;
-  await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,tool_calls_json,created_at) VALUES (?,?,?,?,?,?,?)")
-    .bind(uid("amsg"), sessionId, "assistant", reply, json(citations), json([{ tool: "plan.generate", plan_id: plan.id }]), nowIso()).run();
-  return { session_id: sessionId, reply, citations, warnings, conflicts, plan };
+
+  if (intent === "plan") {
+    const prod = await resolveProductForChat(env, input, session ?? {});
+    if (prod.candidates.length > 1) {
+      const text = candidatesText(prod.candidates);
+      await updateSession(env, sessionId, { context: { candidate_ids: prod.candidates.map((c) => s(c.id)), last_intent: "plan" } });
+      await addAssistantMessage(env, sessionId, text);
+      return { session_id: sessionId, reply: text, candidates: prod.candidates, action: "select_product" };
+    }
+    if (!prod.product) {
+      const text = "缺少产品上下文。请提供 ASIN / SKU / 人工品名，或先在页面上选择产品；同名产品会先让你确认，不会擅自选择。";
+      await addAssistantMessage(env, sessionId, text);
+      return { session_id: sessionId, reply: text, action: "need_product" };
+    }
+    const product = prod.product;
+    const productIdValue = s(product.id);
+    const detail = await ops.getProductDetail(env, productIdValue, 14) as Record<string, unknown> | null;
+    if (!detail) throw new Error("PRODUCT_NOT_FOUND");
+    const pctx = await getLiveContext(env, productIdValue);
+    if (!pctx) throw new Error("PRODUCT_NOT_FOUND");
+    const snapshot = await live.fetchLiveProduct(env, { productId: productIdValue, storeId: pctx.storeId, asin: pctx.asin, mid: pctx.mid, currency: pctx.currency, include: ["listing", "performance", "profit", "competitor"] });
+    await updateSession(env, sessionId, { product_id: productIdValue, store_id: pctx.storeId, context: { last_intent: "plan", last_asin: pctx.asin, last_live_at: snapshot.fetched_at } });
+    const knowledge = await searchKnowledge(env, `${input.activity_type || ""} ${input.goal || ""} ${message}`, { productId: productIdValue, limit: 8 });
+    const conflicts = await knowledgeConflicts(env, { site: pctx.marketplace, activityType: input.activity_type });
+    const discount = clamp(Number(input.discount_pct ?? 15), 0, 90);
+    const ruleCheck = await checkRuleConstraints(env, { site: pctx.marketplace, activityType: input.activity_type, discountPct: discount });
+    const dates = (input.start_date && input.end_date) ? { start: input.start_date, end: input.end_date, assumption: "使用页面指定日期" } : planDates(message);
+    const referencePrice = snapshot.listing?.price ?? snapshot.listing?.listing_price ?? n((detail.snapshot as Record<string, unknown> | null)?.latest_price) ?? n((detail.snapshot as Record<string, unknown> | null)?.price);
+    if (referencePrice === null || referencePrice <= 0) {
+      const text = `已读取 ${pctx.productName} 的实时数据，但缺少有效售价，无法生成价格计划。数据来源：领星 MCP；读取时间：${snapshot.fetched_at}。`;
+      await addAssistantMessage(env, sessionId, text, knowledge.citations);
+      return { session_id: sessionId, reply: text, citations: knowledge.citations, live_summary: snapshot };
+    }
+    const warnings: string[] = [];
+    if (snapshot.profit?.gross_profit !== null && snapshot.profit?.gross_profit !== undefined && snapshot.profit.gross_profit < 0) warnings.push(`领星近90天利润为负（${snapshot.profit.gross_profit} ${snapshot.profit.currency}），任何折扣都会放大亏损，必须先核对成本。`);
+    if (snapshot.profit?.gross_margin === null || snapshot.profit?.gross_margin === undefined) warnings.push("缺少完整利润字段，无法校验利润底线。");
+    if (snapshot.errors.length) warnings.push(`实时数据缺口：${liveErrorText(snapshot.errors)}`);
+    if (ruleCheck.violations.length) warnings.push(...ruleCheck.violations.map((v) => `规则违规：${v}`));
+    const plan = await createPlan(env, {
+      sessionId, productId: productIdValue, storeId: pctx.storeId, detail, productName: pctx.productName,
+      referencePrice, referenceSource: "lingxing-mcp.erp_listing", referenceObservedAt: snapshot.listing?.fetched_at || snapshot.fetched_at,
+      referenceType: "listing", activityType: input.activity_type || (/黑五|black friday/i.test(message) ? "black_friday" : "promotion"),
+      startDate: dates.start, endDate: dates.end, discountPct: discount, goal: input.goal || message,
+      citations: knowledge.citations, ruleViolations: ruleCheck.violations,
+      liveSummary: liveSnapshotSummary(snapshot, pctx), currency: snapshot.listing?.currency || pctx.currency,
+      assumption: dates.assumption
+    });
+    if (conflicts.length) warnings.push(`检测到 ${conflicts.length} 组知识规则冲突，请先人工确认适用范围。`);
+    await updateSession(env, sessionId, { context: { pending_plan_id: plan.id, last_intent: "plan" } });
+    const reply = `已生成运营计划草案 v${plan.version_no}（尚未写入日历）。\n\n${plan.summary}\n\n本次实时数据：${liveSnapshotSummary(snapshot, pctx)}\n数据来源：领星 MCP｜读取时间：${snapshot.fetched_at}｜完整度：${snapshot.completeness}\n日期说明：${dates.assumption}\n\n风险提示：\n- ${(warnings.length ? warnings : ["未发现新增风险；计划仍为 AI-1 内部草案，不代表亚马逊已执行。"]).join("\n- ")}\n\n请确认后点击「确认写入日历」；确认前不会创建正式运营事件或改价。`;
+    await addAssistantMessage(env, sessionId, reply, knowledge.citations, [{ tool: "plan.generate", status: "ok", plan_id: plan.id }, ...liveToolCalls(snapshot)]);
+    return { session_id: sessionId, reply, citations: knowledge.citations, warnings, conflicts, plan, live_summary: snapshot, assumptions: [dates.assumption] };
+  }
+
+  // 查询类：产品优先；无产品时，库存/流量可按店铺读取有限产品。
+  const prod = await resolveProductForChat(env, input, session ?? {});
+  if (prod.candidates.length > 1) {
+    const text = candidatesText(prod.candidates);
+    await updateSession(env, sessionId, { context: { candidate_ids: prod.candidates.map((c) => s(c.id)), last_intent: intent } });
+    await addAssistantMessage(env, sessionId, text);
+    return { session_id: sessionId, reply: text, candidates: prod.candidates, action: "select_product" };
+  }
+  if (!prod.product) {
+    if (intent === "inventory" || intent === "traffic") {
+      const storeRes = await resolveStore(env, message, input.store_id);
+      if (storeRes.row) {
+        const { results } = await env.DB.prepare("SELECT * FROM product_catalog WHERE store_id=? AND is_active=1 AND node_type!='parent' ORDER BY last_seen_at DESC LIMIT 5").bind(s(storeRes.row.store_id)).all<Record<string, unknown>>();
+        const products = results ?? [];
+        if (!products.length) {
+          const text = `店铺 ${s(storeRes.row.store_name)} 暂无已同步产品，无法分析。请先同步店铺产品。`;
+          await addAssistantMessage(env, sessionId, text);
+          return { session_id: sessionId, reply: text };
+        }
+        const rows: string[] = [`**${s(storeRes.row.store_name)}**｜按最近同步顺序读取前 ${products.length} 个产品（每次最多 5 个）`];
+        const details: Record<string, unknown>[] = [];
+        for (const p of products) {
+          const c = await getLiveContext(env, s(p.id));
+          if (!c || !c.asin) continue;
+          const snap = await live.fetchLiveProduct(env, { productId: s(p.id), storeId: c.storeId, asin: c.asin, mid: c.mid, currency: c.currency, include: ["listing", "performance"] });
+          details.push({ product_id: s(p.id), display_name: c.productName, asin: c.asin, available_qty: snap.listing?.available_qty ?? null, sessions: snap.performance?.sessions ?? null, amount: snap.performance?.amount ?? null, completeness: snap.completeness, fetched_at: snap.fetched_at, errors: snap.errors });
+          rows.push(`- ${c.productName}（${c.asin}）：可售 ${snap.listing?.available_qty ?? "—"}，近30天销售额 ${snap.performance?.amount ?? "—"}，会话 ${snap.performance?.sessions ?? "—"}${snap.listing?.available_qty === 0 ? "，**断货风险**" : ""}`);
+        }
+        rows.push("数据来源：领星 MCP 实时读取；未保存原始报文。");
+        const text = rows.join("\n");
+        await addAssistantMessage(env, sessionId, text, [], [{ tool: "lingxing-mcp.live_store_scan", status: "ok" }]);
+        return { session_id: sessionId, reply: text, store_scan: details };
+      }
+    }
+    const text = "缺少产品上下文。请提供 ASIN / SKU / 人工品名，或先在页面上选择产品；如果存在多个同名产品，我会先让你选择。";
+    await addAssistantMessage(env, sessionId, text);
+    return { session_id: sessionId, reply: text, action: "need_product" };
+  }
+  const pctx = await getLiveContext(env, s(prod.product.id));
+  if (!pctx) throw new Error("PRODUCT_NOT_FOUND");
+  const include = intent === "inventory" ? ["listing"] : intent === "rank" ? ["listing"] : intent === "profit" ? ["profit", "listing"] : intent === "ads" ? ["ads", "performance"] : intent === "buybox" ? ["competitor", "performance", "listing"] : intent === "shipment" ? ["shipments", "listing"] : intent === "promotion_words" ? ["keyword", "listing"] : intent === "traffic" ? ["performance", "listing"] : ["listing", "performance", "profit", "ads", "competitor"];
+  const snapshot = await live.fetchLiveProduct(env, { productId: s(prod.product.id), storeId: pctx.storeId, asin: pctx.asin, mid: pctx.mid, currency: pctx.currency, include });
+  await updateSession(env, sessionId, { product_id: s(prod.product.id), store_id: pctx.storeId, context: { last_intent: intent, last_asin: pctx.asin, last_live_at: snapshot.fetched_at } });
+  const reply = formatLiveAnswer(pctx, snapshot, intent);
+  await addAssistantMessage(env, sessionId, reply, [], liveToolCalls(snapshot));
+  return { session_id: sessionId, reply, live_summary: snapshot, product: { id: s(prod.product.id), display_name: pctx.productName, asin: pctx.asin, store_id: pctx.storeId, store_name: pctx.storeName }, used_context: prod.usedContext };
+}
+
+/** 兼容 P06-001 MCP 工具 ai1_plan_generate。 */
+export async function assistantMessage(env: Env, input: AssistantInput): Promise<Record<string, unknown>> {
+  return await assistantChat(env, input);
+}
+
+export async function confirmTaskPreview(env: Env, sessionId: string): Promise<{ task_id: string; task: Record<string, unknown> }> {
+  const session = await getSession(env, sessionId);
+  if (!session) throw new Error("SESSION_NOT_FOUND");
+  const ctx = parseJson<Record<string, unknown>>(session.context_json, {});
+  const preview = ctx.pending_task as TaskPreview | undefined;
+  if (!preview) throw new Error("NO_PENDING_TASK");
+  if (!preview.store_id) throw new Error("TASK_STORE_REQUIRED");
+  const id = await createTask(env, preview as unknown as TaskInput);
+  const task = await getTask(env, id);
+  await updateSession(env, sessionId, { context: { pending_task: null, last_created_task_id: id } });
+  await addAssistantMessage(env, sessionId, `任务已创建：${preview.name}。任务 ID：${id}。可在任务中心查询、修改、暂停、恢复及查看执行记录。`, [], [{ tool: "ai1.task.create", status: "ok", task_id: id }]);
+  return { task_id: id, task: task || {} };
 }
 
 async function createPlan(env: Env, p: {
@@ -729,13 +1289,14 @@ async function createPlan(env: Env, p: {
   referencePrice: number; referenceSource: string; referenceObservedAt: string; referenceType: string;
   activityType: string; startDate: string; endDate: string; discountPct: number; goal: string;
   citations: Record<string, unknown>[]; parentPlanId?: string; versionNo?: number; ruleViolations?: string[];
+  liveSummary?: string; currency?: string; assumption?: string;
 }): Promise<Record<string, unknown>> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(p.endDate) || p.endDate < p.startDate) throw new Error("DATE_RANGE_INVALID");
   const id = uid("plan");
   const base = p.referencePrice;
   const eventPrice = Math.round(base * (1 - p.discountPct / 100) * 100) / 100;
   const warmPrice = Math.round(base * (1 - p.discountPct / 200) * 100) / 100;
-  const currency = s((p.detail.snapshot as Record<string, unknown> | null)?.currency) || "USD";
+  const currency = p.currency || s((p.detail.snapshot as Record<string, unknown> | null)?.currency) || "USD";
   const prepStart = addDays(p.startDate, -14);
   const warmStart = addDays(p.startDate, -3);
   const recoverStart = addDays(p.endDate, 1);
@@ -751,7 +1312,7 @@ async function createPlan(env: Env, p: {
   ];
   const ts = nowIso();
   const versionNo = p.versionNo || 1;
-  const summary = `产品：${p.productName}\n参考价：${base} ${currency}（${p.referenceType}，${p.referenceObservedAt || "时间未知"}）\n活动：${p.startDate} 至 ${p.endDate}，折扣 ${p.discountPct}%\n阶段：准备 ${prepStart}—${addDays(p.startDate, -1)}；预热 ${warmStart}—${addDays(p.startDate, -1)}；活动 ${p.startDate}—${p.endDate}；恢复 ${recoverStart}—${recoverEnd}；复盘 ${recoverEnd}—${addDays(recoverEnd, 3)}\n知识依据：${p.citations.length ? p.citations.map((c) => s(c.title)).join("；") : "未检索到已发布知识，计划仅基于真实业务数据"}\n利润校验：缺少真实成本 / 佣金 / 广告费，min_margin=null，未能校验利润底线`;
+  const summary = `产品：${p.productName}\n参考价：${base} ${currency}（${p.referenceType}，${p.referenceObservedAt || "时间未知"}）\n活动：${p.startDate} 至 ${p.endDate}，折扣 ${p.discountPct}%\n阶段：准备 ${prepStart}—${addDays(p.startDate, -1)}；预热 ${warmStart}—${addDays(p.startDate, -1)}；活动 ${p.startDate}—${p.endDate}；恢复 ${recoverStart}—${recoverEnd}；复盘 ${recoverEnd}—${addDays(recoverEnd, 3)}\n实时数据：${p.liveSummary || "本次未读取实时数据"}\n知识依据：${p.citations.length ? p.citations.map((c) => s(c.title)).join("；") : "未检索到已发布知识，计划仅基于真实业务数据"}\n日期说明：${p.assumption || "使用指定日期"}\n利润校验：未设置用户确认的利润底线 min_margin，未擅自设置；计划写入前需人工确认`;
   await env.DB.prepare(
     `INSERT INTO ai_plan_versions (id,session_id,product_id,store_id,title,activity_type,status,reference_price,reference_source,reference_observed_at,reference_type,base_price,min_margin,currency,knowledge_refs,input_json,summary,version_no,parent_plan_id,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`

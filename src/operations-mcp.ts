@@ -89,6 +89,10 @@ export const INTERNAL_TOOLS: InternalTool[] = [
     inputSchema: obj({ competitor_id: { type: "string" }, note_name: { type: "string" } }, ["competitor_id", "note_name"])
   },
   {
+    name: "ai1_live_product", description: "按需实时读取领星 MCP 的产品经营数据（Listing、表现、利润、广告、Buy Box、货件、关键词、库龄）；不保存原始报文，不写领星/亚马逊。", kind: "read",
+    inputSchema: obj({ product_id: { type: "string" }, include: { type: "array", items: { type: "string" } } }, ["product_id"])
+  },
+  {
     name: "ai1_task_list", description: "查询 AI-1 任务中心的任务、状态、下次运行时间。", kind: "read",
     inputSchema: obj({})
   },
@@ -202,6 +206,12 @@ export async function callInternalTool(env: Env, name: string, args: Record<stri
     case "ai1_competitor_link": return { link_id: await ops.linkCompetitor(env, s("product_id"), s("store_id"), s("competitor_id"), s("note") || undefined) };
     case "ai1_competitor_unlink": { await ops.unlinkCompetitor(env, s("link_id")); return { unlinked: true }; }
     case "ai1_competitor_note": { await ops.updateCompetitor(env, s("competitor_id"), { note_name: s("note_name") }); return { updated: true }; }
+    case "ai1_live_product": {
+      const include = Array.isArray(args.include) ? (args.include as unknown[]).map(String) : undefined;
+      const snap = await intel.fetchLiveForProduct(env, s("product_id"), include);
+      if (!snap) throw new Error("PRODUCT_OR_ASIN_NOT_FOUND");
+      return snap;
+    }
     case "ai1_task_list": return { items: await intel.listTasks(env) };
     case "ai1_inspection_list": return { items: await intel.listInspectionItems(env) };
     case "ai1_findings": return { items: await intel.listFindings(env, { productId: s("product_id") || undefined, result: s("result") || undefined, limit: num("limit", 50) }) };

@@ -97,9 +97,29 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
     if (path === "/api/intel/assistant/chat" && method === "POST") {
       const b = await bodyOf(request);
       if (!String(b.message || "").trim()) return fail(400, "MESSAGE_REQUIRED", "请输入运营需求");
-      return ok({ result: await intel.assistantMessage(env, b as unknown as intel.AssistantInput) });
+      return ok({ result: await intel.assistantChat(env, b as unknown as intel.AssistantInput) });
+    }
+    if (path === "/api/intel/assistant/task/confirm" && method === "POST") {
+      const b = await bodyOf(request);
+      const sessionId = String(b.session_id || "").trim();
+      if (!sessionId) return fail(400, "SESSION_REQUIRED", "缺少会话");
+      return ok({ result: await intel.confirmTaskPreview(env, sessionId) });
+    }
+    const sessDetail = path.match(/^\/api\/intel\/assistant\/sessions\/([A-Za-z0-9_]+)$/);
+    if (sessDetail && method === "GET") {
+      const messages = await intel.getSessionMessages(env, sessDetail[1]);
+      const sessions = await intel.listSessions(env, 200);
+      const session = sessions.find((x) => String(x.id) === sessDetail[1]) || null;
+      return session ? ok({ session, messages }) : fail(404, "SESSION_NOT_FOUND", "会话不存在");
     }
 
+    if (path === "/api/intel/live/product" && method === "GET") {
+      const pid = String(q.get("product_id") || "").trim();
+      if (!pid) return fail(400, "PRODUCT_REQUIRED", "缺少产品");
+      const include = (q.get("include") || "").split(",").map((x) => x.trim()).filter(Boolean);
+      const snap = await intel.fetchLiveForProduct(env, pid, include.length ? include : undefined);
+      return snap ? ok({ snapshot: snap }) : fail(404, "PRODUCT_OR_ASIN_NOT_FOUND", "产品或 ASIN 不存在");
+    }
     if (path === "/api/intel/plans" && method === "GET") return ok({ plans: await intel.listPlans(env, q.get("product_id") || undefined) });
     const planMatch = path.match(/^\/api\/intel\/plans\/([A-Za-z0-9_]+)$/);
     if (planMatch && method === "GET") {

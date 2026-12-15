@@ -98,3 +98,42 @@
 - 已接入：`erp_listing`、`amazon_marketplace_store_options`、AI-1 库存快照、AI-1 日历、AI-1 知识库。
 - 部分接入：竞品监控（价格 / 评分有数据；关键词排名与活动精确起止缺失）。
 - 待接入：Ads API、Buy Box、关键词排名、QA、货件、流量结构、真实成本 / 佣金 / 广告费。
+
+## P06-002 领星 MCP 实时数据（2026-12-15）
+
+### 连接与工具
+
+- 集成：`lingxing-mcp`，`status=connected`，端点 `https://openmcp.lingxing.com/mcp-servers/lingxing-mcp`。
+- 元工具：`help`、`search`、`action`、`approval_status`。
+- 工具索引：1107 条；AI-1 不逐个注册，使用 `action` 动态执行。
+- 实时读取层：`src/lingxing-live.ts`，复用已保存的加密凭证，不要求用户重新输入 Key。
+- 新增内部工具：`ai1_live_product`（read）；内部 28 个，总 32 个。
+
+### 12 项能力映射
+
+| 项目 | 状态 | 主要工具 | 备注 |
+| --- | --- | --- | --- |
+| Buy Box | partial | `query_erp_competitive_monitor` / `query_product_performance_asin_lists` | 无购物车归属卖家/状态；只有价格、趋势、占比 |
+| 利润 | connected | `query_order_profit_list` | 领星 ERP 成本口径；无订单时数据不足 |
+| 小类排名 | connected | `erp_listing.small_rank` | ASIN 所属商品小类；不用大类/自然/广告排名 |
+| 库龄 | pending | `business_dashboard_stock_age` | 真实调用 `data=null` |
+| 广告活动组预算 | partial | `ad_campaign_report` | 店铺级；`asin`/`sku` 过滤不生效 |
+| 广告组诊断 | partial | `ad_campaign_group_report` | 店铺级；`length` 最大 200 |
+| 广告占比 | connected | `query_product_performance_asin_lists` | ACOS / TACOS / 广告销售占比口径明确 |
+| 搜索关键词诊断 | connected | `ad_campaign_search_term_report` | 支持 `parent_asin[]`；首行汇总跳过 |
+| 货件跟进 | connected | `get_fba_shipment_list` | 部分预计送达为空 |
+| QA 回复 | pending | 无 | 无 Amazon QA 工具 |
+| 推广词监控 | partial | `query_erp_keyword_ranking_asin` / `query_erp_keyword_ranking_keyword` | 只有监控词数量，无逐词排名 |
+| 流量结构 | partial | `query_product_performance_asin_lists` | 无自然/广告流量拆分字段 |
+
+### 数据不持久化
+
+- 原始 MCP 响应不写 D1 / KV / R2 / 本地文件 / 日志 / GitHub。
+- `inspection_findings.actual_data` 只存诊断摘要；`ai_task_runs.result_json` 只存关键指标与错误；`ai_assistant_messages` 只存正文、知识引用、工具元数据。
+- 无 KV / R2 绑定；`src` 无 `console.log` / `console.error`。
+
+### 豆包方向
+
+- 现有：豆包工作 → AI-1 MCP（32 工具）。
+- 未实现：AI-1 → 豆包账号（官方无反向调用方式）。
+- 结论：B6 及完整豆包对话验收受阻；未使用模型 API / API Key / Cookie / 逆向 / 其他模型 / 规则引擎冒充。
