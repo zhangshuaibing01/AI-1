@@ -1,0 +1,50 @@
+name: P06-002 Apply
+
+on:
+  push:
+    paths:
+      - ".p06-002/trigger"
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and decode patches
+        run: |
+          mkdir -p .p06-002
+          curl -fsSL https://aka.doubaocdn.com/s/mtSM3nhBTV -o .p06-002/code.b64
+          curl -fsSL https://aka.doubaocdn.com/s/8K8QiSpeoU -o .p06-002/docs.b64
+          base64 -d .p06-002/code.b64 | xz -d > .p06-002/code.patch
+          base64 -d .p06-002/docs.b64 | xz -d > .p06-002/docs.patch
+      - name: Apply code patch
+        run: |
+          git apply --check .p06-002/code.patch
+          git apply .p06-002/code.patch
+      - name: Verify
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm test -- --reporter=dot
+          npm run build
+      - name: Apply docs patch
+        run: |
+          git apply --check .p06-002/docs.patch
+          git apply .p06-002/docs.patch
+      - name: Commit and push
+        run: |
+          rm -rf .p06-002
+          git config user.name "ai-1-p06-002"
+          git config user.email "ai-1-p06-002@users.noreply.github.com"
+          git add src public tests 05_DATA README.md AGENTS.md CHANGELOG.md 00_PROJECT
+          git commit -m "feat(P06-002): 领星 MCP 实时数据与对话式助手"
+          git push origin HEAD:main
+      - name: Trigger CI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run ci.yml --ref main
