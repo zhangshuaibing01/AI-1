@@ -1,6 +1,8 @@
 name: Bootstrap P06
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
