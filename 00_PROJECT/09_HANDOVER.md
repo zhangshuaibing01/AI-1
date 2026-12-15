@@ -1,12 +1,12 @@
 # 交接说明
 
-> 更新：2026-12-15 ｜ 线上 `0.7.0`（Version `235f586c-a66f-4f9c-ac82-af0423171fa7`）｜ 架构基线 ARCH-001 V1.0
+> 更新：2026-12-15（P07-002）｜ 线上 `0.7.2`（Version `e73d7a36-b836-44be-b5b8-a479ccc91033`）｜ 架构基线 ARCH-001 V1.0
 
 ## 1. 当前系统
 
 - 生产：<https://ai-1.sorilo-uk.com/>
 - MCP：<https://ai-1.sorilo-uk.com/mcp>（POST，Bearer；GET 405）
-- 健康检查：`/api/health` → `version=0.7.0`、`database=ok`
+- 健康检查：`/api/health` → `version=0.7.2`、`database=ok`
 - Worker：`ai-1`；D1：`ai-1-db`（生产）/ `ai-1-test-db`（测试）
 - GitHub：`zhangshuaibing01/AI-1`，`main`
 
@@ -39,6 +39,7 @@ AI-1 不再是“豆包模型替代品”，也不再是所有领星数据的强
 - AI 账号与令牌、read / write 权限、MCP 调用审计。
 - AI-1 MCP 内部 28 工具 + 上游 4 工具；本地 read+write 32、read-only 19、write-only 14。
 - 生产 0.7.0，D1 20 巡检 / 25 数据源 / 1980 产品。
+- P07-002（0.7.2）：领星代理入口全身份下线，对外可见工具变为读 14 / 写 27；生产 Version `e73d7a36-b836-44be-b5b8-a479ccc91033`。
 
 ### 已验证
 
@@ -53,7 +54,8 @@ AI-1 不再是“豆包模型替代品”，也不再是所有领星数据的强
 ### 未实现 / 未验证（关键）
 
 1. **豆包当前会话没有 AI-1 MCP 工具**；生产有账号和历史调用，不等于当前已连接。
-2. **AI-1 MCP 仍暴露 4 个 `lingxing_*` 上游工具**；与“AI-1 不做强制代理”冲突。
+2. **豆包无云端自定义 MCP 连接器**（官方个人版限制）；连接器与 Header 凭证只能留在本地客户端，「工作模式 + 本地电脑」任务可用，云主机任务不可用。
+3. **AI-1 MCP 领星代理入口已全部下线**（P07-002 / 0.7.2）：`lingxing_*` 四工具与 `ai1_live_product` 不再对外暴露，直调返回 `-32010 LINGXING_PROXY_DISABLED`；豆包查领星数据直接用自己的领星 MCP。
 3. **没有 `ai1_plan_create` / `ai1_plan_get` / `ai1_plan_recalc`**；豆包不能写入自己的计划。
 4. **没有 `ai1_task_create` / `ai1_task_update` / `ai1_task_get` / `ai1_task_runs`**；豆包不能直接创建/管理任务。
 5. **没有知识规则/冲突/文档详情、巡检规则/finding 写入工具**。
@@ -119,6 +121,7 @@ npx wrangler dev --local --port 8788
 | 登录 1102 / CPU 超时 | 确认 PBKDF2 迭代为 20,000；免费计划勿调高 |
 | MCP 401 | 检查 Bearer 令牌、状态、过期时间；重新签发 |
 | MCP 403 / -32003 | 账号无 Write；在 AI 账号中心开启并重新测试 |
+| MCP -32010 | 调用的是已下线领星代理工具；领星数据改用豆包自己的领星 MCP |
 | 上游 -32006 | 领星 MCP 未连接或凭证失效；到对接中心重新检测 |
 | 产品同步 0 条 | 检查领星连接、店铺选择、`erp_listing` 权限 |
 | 知识检索为空 | 检查文档是否 `published`、有效期、站点；生产当前本来为 0 |
@@ -139,7 +142,7 @@ npx wrangler dev --local --port 8788
 2. `ai1_task_create` / `ai1_task_update` / `ai1_task_get` / `ai1_task_runs`。
 3. `ai1_knowledge_rules` / `ai1_knowledge_conflicts` / `ai1_knowledge_doc_get`。
 4. `ai1_inspection_rule_get` / `ai1_inspection_finding_create`。
-5. AI-1 MCP 上游 4 个 `lingxing_*` 工具默认关闭。
+5. AI-1 MCP 上游 4 个 `lingxing_*` 工具默认关闭。**（P07-002 已完成：全身份下线 + 直调拦截）**
 6. 生产双 MCP E2E 与定时任务回写验证。
 
 ### 不要做
@@ -157,3 +160,27 @@ npx wrangler dev --local --port 8788
 - P06-001 最终状态：`00_PROJECT/22_P06-001_FINAL_STATE.md`
 - 验收清单：`00_PROJECT/10_ACCEPTANCE.md`
 - ARCH-001 决策：`00_PROJECT/25_AI1_ARCHITECTURE_DECISION.md`
+- P07-001 执行报告：`00_PROJECT/27_P07-001_EXECUTION_REPORT.md`
+- P07-002 执行报告：`00_PROJECT/28_P07-002_EXECUTION_REPORT.md`
+
+## 11. P07-002 交接要点
+
+### 已生效的行为变化
+
+1. AI-1 MCP 不再暴露任何领星入口：`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status` 与 `ai1_live_product` 对全部身份隐藏。
+2. 直调上述工具返回 `-32010`，`data.code=LINGXING_PROXY_DISABLED`，审计 `integration_key=null`，不触达领星上游。
+3. 对外可见工具：只读身份 14 个、读写身份 27 个（原 15 / 28）。豆包侧连接器详情页操作数应同步变化，可作为界面实证。
+4. `initialize.instructions` 已写明：领星经营数据由豆包直接调用自身领星 MCP，AI-1 只负责自身业务管理能力。
+
+### 未完成项与原因
+
+1. 豆包云端连接器：官方不支持（个人版），连接器与凭证仍在本地客户端 → 属**平台限制**，不是代码缺陷。
+2. 生产四身份 MCP 实测：`MCP_READ_TOKEN` / `MCP_WRITE_TOKEN` 明文创建后不可回捞，管理员密码在用户侧，`SESSION_SECRET` 不可读取 → 需用户签发一次性测试令牌或提供一次管理员会话。
+3. 生产包体已核验含拦截代码；但「生产环境直调被拒」的最强证据仍需一次持有有效令牌的调用，建议在补测时一并完成。
+
+### 不要做
+
+- 不要因为「云端迁移未完成」而撤销本地 `MCP_READ_TOKEN` / `MCP_WRITE_TOKEN`；那会直接切断当前唯一可用通道。
+- 不要把本地四身份矩阵写成生产验证结果。
+- 不要重新把 `lingxing_*` 加回对外工具面；如需内部使用，走 `src/lingxing-live.ts` 直连而非 MCP。
+- 不要改 `SESSION_SECRET` / `CREDENTIAL_MASTER_KEY`，不要重置生产 D1。
