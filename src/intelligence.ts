@@ -697,7 +697,7 @@ export async function assistantMessage(env: Env, input: AssistantInput): Promise
     const text = `已识别产品「${pName}」。当前可售 ${snap ? n(snap.available_qty) ?? "—" : "无数据"}，14 天日均 ${snap ? n(snap.avg_14) ?? "—" : "—"}，预计可售 ${forecast ? (n(forecast.days_left)?.toFixed(1) ?? "无法预测") : "无预测"} 天。\n\n要生成可执行的运营计划，请补充活动开始日期、结束日期和折扣比例。已检索 ${citations.length} 篇已发布知识。`;
     await env.DB.prepare("INSERT INTO ai_assistant_messages (id,session_id,role,content,citations_json,created_at) VALUES (?,?,?,?,?,?)")
       .bind(uid("amsg"), sessionId, "assistant", text, json(citations), nowIso()).run();
-    return { session_id: sessionId, reply: text, citations, product: { id: detail.id, display_name: detail.display_name, sku: detail.sku } };
+    return { session_id: sessionId, reply: text, citations, product: { id: productId, display_name: pName, sku: product.sku || null } };
   }
 
   const reference = await latestPrice(env, productId);

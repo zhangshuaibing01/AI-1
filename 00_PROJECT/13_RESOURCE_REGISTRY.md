@@ -48,7 +48,7 @@
 
 ## P06-001 资源变更（2026-12-15）
 
-- Worker `ai-1`：版本 `0.6.0`，Version ID `e539205d-87ab-4a41-8970-8850a10a8e6e`。
+- Worker `ai-1`：版本 `0.6.0`，Version ID `eaed5957-dc04-42b5-8aca-d6c1c7e1dbee`。
 - Cron：`*/15 * * * *`、`15 1 * * *`（UTC）。
 - 生产 D1 `ai-1-db`：新增 14 张 P06 表 + `data_source_capabilities`；20 项巡检、13 条数据源能力。
 - 新路由：`/intel`、`/api/intel/*`。

@@ -165,7 +165,7 @@ P06-001 已在 P05 产品运营管理中心基础上完成增量建设并部署�
 
 | 项 | 结果 |
 | --- | --- |
-| 生产 Version ID | `e539205d-87ab-4a41-8970-8850a10a8e6e` |
+| 生产 Version ID | `eaed5957-dc04-42b5-8aca-d6c1c7e1dbee`（0.6.0 最终代码） |
 | `/api/health` | 200，`version=0.6.0`，`database=ok` |
 | `/intel` 未登录 | 302 `/login` |
 | `/products` 未登录 | 302 `/login` |
@@ -207,8 +207,9 @@ P06-001 已在 P05 产品运营管理中心基础上完成增量建设并部署�
 
 ## 十六、GitHub 与 CI
 
-- 代码提交：`PENDING_COMMIT`
-- CI 运行：`PENDING_CI`
+- P06 首版代码提交：`dce12d1082ea568e774ff7c736b37e631286aa66`
+- CI 运行（覆盖代码）：<https://github.com/zhangshuaibing01/AI-1/actions/runs/49445157052>（CI #36，成功）
+- 文档与最终修正提交：见 GitHub `main` HEAD
 
 ## 十七、截图
 
