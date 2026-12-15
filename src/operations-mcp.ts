@@ -118,7 +118,7 @@ export const INTERNAL_TOOLS: InternalTool[] = [
   },
   {
     name: "ai1_inspection_run", description: "执行一个巡检项；只读取和诊断，不修改亚马逊业务。", kind: "write",
-    inputSchema: obj({ item_key: { type: "string" }, product_id: { type: "string" } }, ["item_key"])
+    inputSchema: obj({ item_key: { type: "string" }, product_id: { type: "string" }, store_id: { type: "string" } }, ["item_key"])
   },
   {
     name: "ai1_plan_generate", description: "基于真实产品数据与已发布知识生成运营计划草案，不写日历。", kind: "write",
