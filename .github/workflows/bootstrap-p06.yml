@@ -1,0 +1,32 @@
+name: Bootstrap P06
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download package
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/p06.tar.gz https://ai-1.sorilo-uk.com/bootstrap-p06.tar.gz
+          tar -xzf /tmp/p06.tar.gz -C .
+          rm -f public/bootstrap-p06.tar.gz
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git config user.name "ai-1-bootstrap"
+          git config user.email "ai-1-bootstrap@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "feat(P06-001): AI 智能运营中枢（任务/巡检/AI助手/知识库）"
+          git push origin HEAD:main
