@@ -2,7 +2,7 @@
 
 | Key | 名称 | 适配器 | 业务级验证 | 当前状态 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `lingxing-mcp` | 领星 MCP | mcp | 是 | 未配置（待录入密钥） | Streamable HTTP；`X-Mcp-Key`；三字段一键连接 + 工具发现；模块 ID 仍为 `int-leading-mcp` |
+| `lingxing-mcp` | 领星 MCP | mcp | 是 | 已连接 | Streamable HTTP；`X-Mcp-Key`；三字段一键连接 + 工具发现；模块 ID 仍为 `int-leading-mcp`。ARCH-001 后由豆包直接读取，AI-1 不再作为强制代理 |
 | `sif` | SIF | unsupported | 否 | 待适配 | 缺协议、地址、认证与字段定义 |
 | `ai-models` | AI 模型 | unsupported | 否 | 待适配 | 缺供应商与模型参数 |
 | `github` | GitHub | github | 是 | 未配置 | `GET /user` 校验 Token |
@@ -31,7 +31,7 @@
 
 | 平台 | 接入方式 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| 豆包 | 自定义连接器（HTTP + Authorization） | 可接入，待用户首次绑定 | 官方支持远程 MCP |
+| 豆包 | 自定义连接器（HTTP + Authorization） | 部分接入 | 领星 MCP 通过 `lingxing-mcp` CLI 可用；AI-1 MCP 当前会话未暴露，待重新绑定 |
 | DeepSeek | Harness `dsh-mcp-client` | 云端受限 | 需本机/桌面端运行 |
 | ChatGPT / Claude / Gemini | 官方远程 MCP | 待验证 | 未验证前不宣称支持 |
 
@@ -137,3 +137,38 @@
 - 现有：豆包工作 → AI-1 MCP（32 工具）。
 - 未实现：AI-1 → 豆包账号（官方无反向调用方式）。
 - 结论：B6 及完整豆包对话验收受阻；未使用模型 API / API Key / Cookie / 逆向 / 其他模型 / 规则引擎冒充。
+
+## ARCH-001 双 MCP 架构登记（2026-12-15）
+
+### 连接关系
+
+| 连接 | 端点/形态 | 当前状态 | 用途 |
+| --- | --- | --- | --- |
+| 领星 MCP | `https://openmcp.lingxing.com/mcp-servers/lingxing-mcp` | 已连接；当前云端环境以 `lingxing-mcp` 技能 CLI 调用，`help` 只读验证成功 | 豆包直接读取实时经营数据 |
+| AI-1 MCP | `https://ai-1.sorilo-uk.com/mcp` | 生产存在 1 个豆包账号（read=1 / write=0）与历史调用记录；**当前会话未暴露 AI-1 MCP 工具** | 豆包读写 AI-1 产品、知识、计划、日历、任务、巡检 |
+
+> 重要：历史调用记录不等于当前会话已连接。豆包侧需重新绑定 AI-1 MCP 后，才能按 ARCH-001 直接读写。
+
+### AI-1 MCP 工具边界
+
+- 内部工具 28 个：15 read + 13 write。
+- 上游领星元工具 4 个：`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status`。
+- 合计 32 个。
+- 本地实际 `tools/list`：read+write 32；read-only 19；write-only 14。
+- **架构目标：** AI-1 MCP 默认不向豆包暴露 4 个上游领星工具；`ai1_live_product` / `ai1_inspection_run` / `ai1_plan_generate` 保留为 AI-1 自身页面/后台/兼容能力，不作为豆包日常主路径。
+
+### 已确认的 MCP 能力缺口
+
+| 缺口 | 影响的流程 |
+| --- | --- |
+| 无 `ai1_plan_create` / `ai1_plan_version_create` | 豆包不能把自己生成的计划交给 AI-1 保存 |
+| 无 `ai1_plan_get` / `ai1_plan_recalc` | 不能读单计划详情、不能通过 MCP 做参考价重算 |
+| 无 `ai1_task_create` / `ai1_task_update` / `ai1_task_get` / `ai1_task_runs` | 豆包不能直接创建/管理任务 |
+| 无 `ai1_knowledge_rules` / `ai1_knowledge_conflicts` / `ai1_knowledge_doc_get` | 不能读取结构化规则与冲突 |
+| 无 `ai1_inspection_rule_get` / `ai1_inspection_finding_create` | 不能按规则巡检并回写结论 |
+
+### 数据边界
+
+- 领星实时原始数据不复制到 AI-1 D1 / KV / R2 / 本地文件 / 日志 / GitHub。
+- AI-1 只保存产品主档、人工品名、标签、计划、日历、任务、日志、知识引用、巡检结论摘要。
+- 所有写入必须经过 AI-1 后端权限校验；MCP 不直接修改亚马逊实际价格、广告、库存。
