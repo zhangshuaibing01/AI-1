@@ -1,3 +1,44 @@
+import { profit, forecast } from "./scenario-math.js";
+
+function bindScenario(id, calculate) {
+  const form = document.getElementById(id);
+  const output = form.querySelector("[aria-live]");
+  form.addEventListener("input", () => output.replaceChildren());
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    for (const input of form.querySelectorAll("input[type=number]")) fields[input.name] = input.valueAsNumber;
+    try { calculate(fields, output); }
+    catch (error) { output.textContent = error.message; }
+  });
+}
+const fixed = value => value == null ? "无法计算" : value.toFixed(2);
+bindScenario("pricing", (fields, output) => {
+  const p = profit(fields);
+  output.textContent = "贡献利润 " + fixed(p.contribution) + " · 利润率 " + fixed(p.margin)
+    + "% · 广告 CPA " + fixed(p.cpa) + " · 保本单价 " + fixed(p.breakEven);
+});
+bindScenario("projection", (f, output) => {
+  const rows = forecast(f.start,f.opening,f.daily,f.safety,f.changes);
+  const first = predicate => rows.find(predicate)?.date || "期内无";
+  output.textContent = "首次低于安全库存 " + first(r=>r.low) + " · 首次售罄 " + first(r=>!r.balance)
+    + " · 首次需求未满足 " + first(r=>r.short);
+  const table = document.createElement("table");
+  table.className = "op";
+  const head = table.createTHead().insertRow();
+  for (const label of ["日期","转可售","需求","日末可售","缺口"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const r of rows) {
+    const tr = body.insertRow();
+    for (const v of [r.date,r.receipt,r.demand,r.balance,r.short]) tr.insertCell().textContent = v;
+    if (r.low || r.short) tr.style.fontWeight = "700";
+  }
+  output.append(table);
+});
 /* 产品运营详情：档案、日历、日志、库存预测、竞品 */
 (function () {
   "use strict";
@@ -155,6 +196,16 @@
     }).catch(function (e) { banner(e.message, "error"); });
   }
 
+  function seedScenarios() {
+    const d = state.detail, s = d.snapshot || {}, f = d.forecast || {};
+    const stock = f.snapshot;
+    document.getElementById("pricing-source").textContent = s.latest_price == null ? "无售价快照，请手动填写" :
+      "参考售价 · " + money(s.latest_price,s.latest_currency) + " · " + (s.price_date || "日期未知");
+    if (s.latest_price != null) document.querySelector("#pricing [name=price]").value = s.latest_price;
+    document.getElementById("projection-source").textContent = f.scope === "children" ? "父体汇总可能掩盖子体缺货，建议切换子体" :
+      stock ? "库存快照 · " + stock.business_date + "，请核对期初值" : "无库存快照，请手动填写";
+    if (stock && stock.available_qty != null && f.scope !== "children") document.querySelector("#projection [name=opening]").value = stock.available_qty;
+  }
   function loadInventory() {
     return Promise.all([
       api("/api/operations/inventory/" + encodeURIComponent(productId) + "?period=" + state.period),
@@ -329,6 +380,6 @@
     .catch(function () { location.href = "/login"; })
     .then(function () { return loadOverview(); })
     .then(function () { return loadDetail(); })
-    .then(function () { initNameEdit(); })
+    .then(function () { initNameEdit(); seedScenarios(); })
     .catch(function (e) { banner(e.message, "error"); });
 })();
