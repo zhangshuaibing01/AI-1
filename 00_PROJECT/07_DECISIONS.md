@@ -110,3 +110,15 @@
 10. **当前不宣称闭环**：AI-1 MCP 当前未在本会话暴露，且仍含 4 个领星上游工具，缺外部计划创建、任务创建、知识规则、巡检 finding 写入工具；在补齐并完成生产 E2E 前，不得宣称双 MCP 已端到端运行。
 
 **详细依据**：`00_PROJECT/25_AI1_ARCHITECTURE_DECISION.md`。
+
+## P07-002 关键决策（2026-12-15）
+
+> 状态：生效。落实 ARCH-001 第 5 条「双 MCP 独立」与第 10 条「不得宣称闭环」的前置条件。
+
+1. **领星代理入口一律下线，不按身份例外**：`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status` 对服务令牌、普通 D1 账号、历史令牌、其他外部 MCP 客户端全部不展示。删除原「仅服务令牌隐藏上游」的分支，避免不同身份看到不同工具表面。
+2. **隐藏必须配直接调用拦截**：仅从 `tools/list` 去掉工具等于留后门；`tools/call` 命中代理清单即返回 `-32010 LINGXING_PROXY_DISABLED`，且在 `callUpstream` 之前返回，保证零上游请求。
+3. **`ai1_live_product` 同时从对外 MCP 隐藏**：它本质是「按需实时读领星」的对外代理入口，属于「可能导致豆包误走 AI-1 领星代理」的情形；内部页面与后台经 `intel.fetchLiveForProduct` 直连，不经 MCP，能力不受影响。
+4. **说明层同步澄清归属**：`initialize.instructions` 明确 AI-1 只提供自身业务管理能力，领星数据由豆包直连自身领星 MCP；避免外部 AI 依据工具描述推断 AI-1 是领星代理。
+5. **内部领星代码保留**：`src/lingxing-live.ts`、`callUpstream`、`resolveActionKind`、`syncRegistryFromProfile` 不删；产品同步、库存/竞品快照等内部链路仍需要。
+6. **云端连接器不强行包装**：豆包官方无云端自定义 MCP 连接器（个人版），不把本地连接器冒充云端、不逆向、不抓 Cookie；连接器与凭证保持本地客户端，不因「看起来完成了迁移」而提前撤销可用凭证。
+7. **先迁移后撤销**：任何凭证轮换都必须在新通道验证成功之后；本次因迁移不成立，`MCP_READ_TOKEN` / `MCP_WRITE_TOKEN` 保持原状。
