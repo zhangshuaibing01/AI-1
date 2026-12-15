@@ -4,8 +4,12 @@
  * 职责：
  *   - 校验外部 AI 客户端的独立连接令牌（Bearer）；
  *   - 按账号的 Read / Write 两个业务开关过滤与拦截工具；
- *   - 把已识别的工具转发到真实上游 MCP（当前为领星 MCP），凭证只在服务端内存解密；
- *   - 记录调用审计、执行云端共享限流。
+ *   - 只对外提供 AI-1 内部业务工具；记录调用审计、执行云端共享限流。
+ *
+ * 领星边界（P07-002）：AI-1 不再对外暴露任何领星代理入口。无论身份是服务令牌、
+ * 普通 D1 账号还是其他外部 MCP 客户端，`lingxing_*` 与 `ai1_live_product` 都不出现在
+ * tools/list，直接调用一律返回 LINGXING_PROXY_DISABLED，且不会向领星上游发起请求。
+ * 领星经营数据由豆包直接调用自身已连接的领星 MCP 获取。
  *
  * 安全边界：本模块只处理业务数据能力，绝不暴露 AI-1 管理接口、Cloudflare / GitHub 资源。
  */
@@ -18,13 +22,39 @@ import { callInternalTool, getInternalTool, internalToolsFor } from "./operation
 import type { Env } from "./types";
 
 const SERVER_NAME = "AI-1 Business Center";
-const SERVER_VERSION = "0.7.1";
+const SERVER_VERSION = "0.7.2";
 const PROTOCOL_VERSION = "2025-06-18";
 const MAX_BODY_BYTES = 256 * 1024;
 const UPSTREAM_TIMEOUT_MS = 12_000;
 const PAGE_SIZE = 50;
 
+/** 服务端说明：明确 AI-1 不是领星代理，避免外部 AI 误走 AI-1 查领星数据 */
+const SERVER_INSTRUCTIONS =
+  "本服务只提供 AI-1 自身的业务管理能力（产品档案、运营日历、价格计划、运营日志、竞品、知识库、任务、巡检、计划）。" +
+  "AI-1 不提供领星代理：领星经营数据请直接调用豆包已连接的领星 MCP，不要通过 AI-1 转发。" +
+  "任何 lingxing_* 工具均已下线，调用会返回 LINGXING_PROXY_DISABLED。";
+
 /* ------------------------------ 纯函数 ------------------------------ */
+
+/**
+ * 领星代理禁入清单：所有身份（服务令牌 / 普通 D1 账号 / 历史令牌 / 其他外部客户端）
+ * 一律不展示、不允许直接调用。
+ * - lingxing_*：由上游工具注册表同步产生的代理入口；
+ * - ai1_live_product：AI-1 内部的领星实时读取封装，仅保留给 AI-1 自身页面/后台使用。
+ */
+export const LINGXING_PROXY_TOOLS = [
+  "lingxing_help",
+  "lingxing_search",
+  "lingxing_action",
+  "lingxing_approval_status",
+  "ai1_live_product"
+] as const;
+
+export function isLingxingProxyTool(name: string): boolean {
+  if (!name) return false;
+  if (name.startsWith("lingxing_")) return true;
+  return (LINGXING_PROXY_TOOLS as readonly string[]).includes(name);
+}
 
 export interface ToolPermission {
   canRead: boolean;
@@ -35,6 +65,22 @@ export function permits(kind: string, perm: ToolPermission): boolean {
   if (kind === "read") return perm.canRead;
   if (kind === "write" || kind === "mixed") return perm.canWrite;
   return false; // unknown / 未确认行为：不开放
+}
+
+/** 上游注册表工具是否可对外展示：领星代理入口对所有身份永久关闭 */
+export function upstreamToolVisible(
+  row: { exposed_name: string; upstream_name: string; kind: string; available: number; behavior_verified: number },
+  perm: ToolPermission
+): boolean {
+  if (isLingxingProxyTool(row.exposed_name) || isLingxingProxyTool(row.upstream_name)) return false;
+  if (row.available !== 1 || row.behavior_verified !== 1) return false;
+  return permits(row.kind, perm) || (row.upstream_name === "action" && (perm.canRead || perm.canWrite));
+}
+
+/** AI-1 内部工具是否可对外展示：领星代理入口对所有身份永久关闭 */
+export function internalToolVisible(name: string, kind: "read" | "write", perm: ToolPermission): boolean {
+  if (isLingxingProxyTool(name)) return false;
+  return permits(kind, perm);
 }
 
 export function parseBearer(header: string | null): string | null {
@@ -419,7 +465,8 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
       rpcResult(id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION }
+        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+        instructions: SERVER_INSTRUCTIONS
       }),
       200,
       { "mcp-session-id": `s-${token.id}` }
@@ -438,26 +485,21 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
   /* 工具列表 */
   if (methodName === "tools/list") {
     const rows = await aiDb.listToolRegistry(env.DB);
-    // action 是领星唯一的数据执行入口：只要具备 Read 或 Write 任一项就应可见，
-    // 具体某次调用能否执行由 tools/call 时按目标工具真实类型判定。
-    const allowed = rows.filter(
-      (r) =>
-        r.available === 1 &&
-        r.behavior_verified === 1 &&
-        (!service || r.integration_key !== "lingxing-mcp") &&
-        (permits(r.kind, perm) || (r.upstream_name === "action" && (perm.canRead || perm.canWrite)))
-    );
+    // 领星代理入口对所有身份关闭：不再按身份放行上游工具。
+    const allowed = rows.filter((r) => upstreamToolVisible(r, perm));
     const offset = decodeCursor(typeof params.cursor === "string" ? params.cursor : null);
     const upstreamTools = allowed.map((r) => ({
       name: r.exposed_name,
       description: `${r.description || ""}${r.kind === "mixed" ? "（写入类：需要 Write 权限）" : ""}`.trim(),
       inputSchema: r.input_schema ? safeJson(r.input_schema) : { type: "object", additionalProperties: true }
     }));
-    const internalTools = internalToolsFor(perm.canRead, perm.canWrite).map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: t.inputSchema
-    }));
+    const internalTools = internalToolsFor(perm.canRead, perm.canWrite)
+      .filter((t) => internalToolVisible(t.name, t.kind, perm))
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema
+      }));
     const allTools = [...upstreamTools, ...internalTools];
     const page = allTools.slice(offset, offset + PAGE_SIZE);
     const next = offset + PAGE_SIZE < allTools.length ? encodeCursor(offset + PAGE_SIZE) : undefined;
@@ -483,6 +525,30 @@ export async function handleMcpRequest(request: Request, env: Env): Promise<Resp
     };
 
     const internal = getInternalTool(toolName);
+
+    // 领星代理入口：第二层拦截。即使外部客户端知道工具名直接调用，也在此拒绝，
+    // 不会走到领星上游；返回固定错误码，便于审计与排查。
+    if (isLingxingProxyTool(toolName)) {
+      await aiDb.insertCallLog(env.DB, {
+        ...logBase,
+        integration_key: null,
+        kind: "read",
+        status: "rejected",
+        params_digest: paramsDigest,
+        result_digest: null,
+        latency_ms: 0,
+        error_code: "LINGXING_PROXY_DISABLED"
+      });
+      return jsonResponse(
+        rpcError(
+          id,
+          -32010,
+          "LINGXING_PROXY_DISABLED：AI-1 不提供领星代理工具。领星经营数据请直接调用豆包已连接的领星 MCP。",
+          { tool: toolName, code: "LINGXING_PROXY_DISABLED" }
+        )
+      );
+    }
+
     if (internal) {
       if (!permits(internal.kind, perm)) {
         await aiDb.insertCallLog(env.DB, { ...logBase, integration_key: null, kind: internal.kind, status: "denied", params_digest: paramsDigest, result_digest: null, error_code: "PERMISSION_DENIED" });
