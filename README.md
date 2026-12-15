@@ -148,3 +148,8 @@ AI-1 同时是 MCP 客户端与 MCP 服务端：
 - AI 助手：`/intel` 对话页，支持多轮上下文、产品候选、MCP 工具调用、知识检索、计划/任务预览与确认。
 - 新增 MCP 工具：`ai1_live_product`（read）；内部 28 个，总 32 个。
 - 豆包接入：现有方向是豆包工作 → AI-1 MCP；AI-1 反向调用豆包账号无官方支持，B6 标记受阻，详见 [23 号报告](00_PROJECT/23_P06-002_EXECUTION_REPORT.md)。
+
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](00_PROJECT/29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](00_PROJECT/34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

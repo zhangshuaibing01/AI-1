@@ -1,4 +1,4 @@
-import { selectLiveRow } from "./live-identity";
+import { completeSum, selectLiveRow } from "./live-identity";
 /**
  * P06-002 领星 MCP 实时数据层。
  *
@@ -223,10 +223,10 @@ export async function fetchPerformance(env: Env, storeId: string, asin: string, 
     summary_field: "asin", turn_on_summary: 1, currency_code: currency
   };
   return await callRead("performance", env, "query_product_performance_asin_lists", params, (data) => {
-    const row = rowsOf(data)[0];
+    const row = selectLiveRow(rowsOf(data), asin, { kind: "performance", storeId });
     if (!row) return null;
-    const ads = num(row.ad_sales_amount) ?? ((num(row.ads_sp_sales) ?? 0) + (num(row.ads_sd_sales) ?? 0));
-    const spend = num(row.spend) ?? ((num(row.ads_sp_cost) ?? 0) + (num(row.ads_sd_cost) ?? 0) + (num(row.shared_ads_sb_cost) ?? 0) + (num(row.shared_ads_sbv_cost) ?? 0));
+    const ads = num(row.ad_sales_amount) ?? completeSum(num(row.ads_sp_sales), num(row.ads_sd_sales));
+    const spend = num(row.spend) ?? completeSum(num(row.ads_sp_cost), num(row.ads_sd_cost), num(row.shared_ads_sb_cost), num(row.shared_ads_sbv_cost));
     const small = rankList(row.small_cate_rank);
     return {
       sessions: num(row.sessions), sessions_total: num(row.sessions_total), page_views: num(row.page_views), page_views_total: num(row.page_views_total),
@@ -261,7 +261,7 @@ export async function fetchProfit(env: Env, storeId: string, asin: string, days 
     if (!src) return null;
     const volume = num(src.volume);
     const gross = num(src.gross_profit);
-    const ads = (num(src.ads_sp_cost) ?? 0) + (num(src.ads_sd_cost) ?? 0) + (num(src.ads_sb_cost) ?? 0) + (num(src.ads_sbv_cost) ?? 0);
+    const ads = completeSum(num(src.ads_sp_cost), num(src.ads_sd_cost), num(src.ads_sb_cost), num(src.ads_sbv_cost));
     return {
       gross_profit: gross, gross_margin: num(src.gross_margin), net_gross_margin: num(src.net_gross_margin),
       amount: num(src.amount), volume, unit_profit: gross !== null && volume ? Math.round((gross / volume) * 100) / 100 : null,

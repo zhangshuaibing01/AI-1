@@ -115,3 +115,8 @@
 | P06-002-17 | GitHub 推送与 CI | 进行中（见 23 号报告） |
 
 原 P06-14「接入豆包模型 API」不采用；用户明确禁止模型 API / API Key。原 P06-15「Ads / Buy Box / 排名 / QA / 货件 / 流量 / 成本数据源」已按领星 MCP 真实能力部分解决：10 项 active、2 项 pending、5 项部分支持。
+
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

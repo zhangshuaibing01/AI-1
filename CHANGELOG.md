@@ -157,3 +157,8 @@
 - 豆包官方仅支持豆包调用外部 MCP，不支持 AI-1 反向调用豆包账号；B6 及完整豆包对话验收受阻。
 - 库龄 `data=null`、QA 无工具；Buy Box、广告活动/广告组、推广词、流量为部分支持。
 - 生产管理员登录态 UI E2E 未执行（管理员密码 / SESSION_SECRET 不在执行环境）。
+
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](00_PROJECT/29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](00_PROJECT/34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

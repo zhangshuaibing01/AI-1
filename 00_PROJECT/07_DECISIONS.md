@@ -122,3 +122,7 @@
 5. **内部领星代码保留**：`src/lingxing-live.ts`、`callUpstream`、`resolveActionKind`、`syncRegistryFromProfile` 不删；产品同步、库存/竞品快照等内部链路仍需要。
 6. **云端连接器不强行包装**：豆包官方无云端自定义 MCP 连接器（个人版），不把本地连接器冒充云端、不逆向、不抓 Cookie；连接器与凭证保持本地客户端，不因「看起来完成了迁移」而提前撤销可用凭证。
 7. **先迁移后撤销**：任何凭证轮换都必须在新通道验证成功之后；本次因迁移不成立，`MCP_READ_TOKEN` / `MCP_WRITE_TOKEN` 保持原状。
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

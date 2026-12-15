@@ -184,3 +184,7 @@ npx wrangler dev --local --port 8788
 - 不要把本地四身份矩阵写成生产验证结果。
 - 不要重新把 `lingxing_*` 加回对外工具面；如需内部使用，走 `src/lingxing-live.ts` 直连而非 MCP。
 - 不要改 `SESSION_SECRET` / `CREDENTIAL_MASTER_KEY`，不要重置生产 D1。
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

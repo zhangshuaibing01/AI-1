@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { selectLiveRow } from "../../src/live-identity";
+import { completeSum, selectLiveRow } from "../../src/live-identity";
 
 const listing = { kind: "listing", storeId: "2" } as const;
 const profit = { kind: "profit", storeId: "2" } as const;
@@ -25,4 +25,16 @@ it("requires homogeneous profit evidence", () => {
   const valid = { price_list: [price] };
   expect(selectLiveRow([valid], "A", profit)).toBe(valid);
   expect(selectLiveRow([{ ...valid, sid: 3 }], "A", profit)).toBeNull();
+});
+
+it("checks performance identity even when the upstream filter is ignored", () => {
+  const scope = { kind: "performance", storeId: "2" } as const;
+  expect(selectLiveRow([{ asin: "A" }], "A", scope)).toBeNull();
+  expect(selectLiveRow([{ ...row, sid: 1 }], "A", scope)).toBeNull();
+  expect(selectLiveRow([{ ...row, asin: "B" }, price], "A", scope)).toBe(price);
+});
+it("distinguishes missing spend from zero", () => {
+  expect(completeSum(0, 0)).toBe(0);
+  expect(completeSum(1, null)).toBeNull();
+  expect(completeSum(1, 2)).toBe(3);
 });
