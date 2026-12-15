@@ -3,6 +3,7 @@
  * 写入工具只操作 AI-1 D1，绝不转发领星或亚马逊写入请求。
  */
 import * as ops from "./operations";
+import * as intel from "./intelligence";
 import type { Env } from "./types";
 
 export interface InternalTool {
@@ -86,6 +87,42 @@ export const INTERNAL_TOOLS: InternalTool[] = [
   {
     name: "ai1_competitor_note", description: "修改竞品备注名称。", kind: "write",
     inputSchema: obj({ competitor_id: { type: "string" }, note_name: { type: "string" } }, ["competitor_id", "note_name"])
+  },
+  {
+    name: "ai1_task_list", description: "查询 AI-1 任务中心的任务、状态、下次运行时间。", kind: "read",
+    inputSchema: obj({})
+  },
+  {
+    name: "ai1_inspection_list", description: "查询巡检项目库及启用/待接入状态。", kind: "read",
+    inputSchema: obj({})
+  },
+  {
+    name: "ai1_findings", description: "查询巡检发现，可按产品或风险等级筛选。", kind: "read",
+    inputSchema: obj({ product_id: { type: "string" }, result: { type: "string" }, limit: { type: "integer" } })
+  },
+  {
+    name: "ai1_knowledge_search", description: "检索已发布运营知识库，返回可引用的文档与片段。", kind: "read",
+    inputSchema: obj({ q: { type: "string" }, site: { type: "string" }, limit: { type: "integer" } }, ["q"])
+  },
+  {
+    name: "ai1_plan_list", description: "查询 AI 助手生成的运营计划版本。", kind: "read",
+    inputSchema: obj({ product_id: { type: "string" } })
+  },
+  {
+    name: "ai1_task_run", description: "手动执行一个 AI-1 任务；仅执行内部任务，不触发上游写入。", kind: "write",
+    inputSchema: obj({ task_id: { type: "string" } }, ["task_id"])
+  },
+  {
+    name: "ai1_inspection_run", description: "执行一个巡检项；只读取和诊断，不修改亚马逊业务。", kind: "write",
+    inputSchema: obj({ item_key: { type: "string" }, product_id: { type: "string" }, store_id: { type: "string" } }, ["item_key"])
+  },
+  {
+    name: "ai1_plan_generate", description: "基于真实产品数据与已发布知识生成运营计划草案，不写日历。", kind: "write",
+    inputSchema: obj({ product_id: { type: "string" }, message: { type: "string" }, goal: { type: "string" }, activity_type: { type: "string" }, start_date: { type: "string" }, end_date: { type: "string" }, discount_pct: { type: "number" } }, ["product_id", "message", "start_date", "end_date"])
+  },
+  {
+    name: "ai1_plan_confirm", description: "确认运营计划并批量写入 AI-1 运营日历/价格计划（不写亚马逊）。", kind: "write",
+    inputSchema: obj({ plan_id: { type: "string" } }, ["plan_id"])
   }
 ];
 
@@ -165,6 +202,18 @@ export async function callInternalTool(env: Env, name: string, args: Record<stri
     case "ai1_competitor_link": return { link_id: await ops.linkCompetitor(env, s("product_id"), s("store_id"), s("competitor_id"), s("note") || undefined) };
     case "ai1_competitor_unlink": { await ops.unlinkCompetitor(env, s("link_id")); return { unlinked: true }; }
     case "ai1_competitor_note": { await ops.updateCompetitor(env, s("competitor_id"), { note_name: s("note_name") }); return { updated: true }; }
+    case "ai1_task_list": return { items: await intel.listTasks(env) };
+    case "ai1_inspection_list": return { items: await intel.listInspectionItems(env) };
+    case "ai1_findings": return { items: await intel.listFindings(env, { productId: s("product_id") || undefined, result: s("result") || undefined, limit: num("limit", 50) }) };
+    case "ai1_knowledge_search": return await intel.searchKnowledge(env, s("q"), { site: s("site") || undefined, limit: num("limit", 8) });
+    case "ai1_plan_list": return { items: await intel.listPlans(env, s("product_id") || undefined) };
+    case "ai1_task_run": return await intel.runTask(env, s("task_id"), "manual");
+    case "ai1_inspection_run": return await intel.runInspection(env, { itemKey: s("item_key"), productId: s("product_id") || undefined, storeId: s("store_id") || undefined });
+    case "ai1_plan_generate": {
+      const r = await intel.assistantMessage(env, { product_id: s("product_id"), message: s("message"), goal: s("goal") || s("message"), activity_type: s("activity_type") || "promotion", start_date: s("start_date"), end_date: s("end_date"), discount_pct: num("discount_pct", 15) });
+      return r;
+    }
+    case "ai1_plan_confirm": return await intel.confirmPlan(env, s("plan_id"));
     default: throw new Error("TOOL_NOT_FOUND");
   }
 }

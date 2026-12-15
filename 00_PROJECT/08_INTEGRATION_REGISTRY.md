@@ -74,3 +74,27 @@
 - 写入（9）：`ai1_product_update_name`、`ai1_calendar_create`、`ai1_calendar_update`、`ai1_price_plan_create`、`ai1_operation_log_create`、`ai1_competitor_add`、`ai1_competitor_link`、`ai1_competitor_unlink`、`ai1_competitor_note`。
 - 工具总数：上游 4 + 内部 18 = 22；Read 账号仅见 13 个（4 上游 + 9 读）；写调用无权限返回 `-32003`。
 - 全部内部工具只操作 AI-1 D1，不转发上游业务写入。
+
+## P06-001 MCP 与数据源（2026-12-15）
+
+### 新增内部 MCP 工具（9）
+
+| 工具 | 类型 | 说明 |
+| --- | --- | --- |
+| `ai1_task_list` | 读 | 任务与下次运行 |
+| `ai1_inspection_list` | 读 | 巡检项目库 |
+| `ai1_findings` | 读 | 巡检发现 |
+| `ai1_knowledge_search` | 读 | 已发布知识检索 |
+| `ai1_plan_list` | 读 | 计划版本 |
+| `ai1_task_run` | 写 | 手动执行内部任务 |
+| `ai1_inspection_run` | 写 | 执行只读巡检 |
+| `ai1_plan_generate` | 写 | 生成计划草案，不写日历 |
+| `ai1_plan_confirm` | 写 | 确认计划写 AI-1 内部日历 |
+
+工具总数由 22 增至 31（上游 4 + 内部 27）；只读账号仍只能看到读工具，写工具不转发上游。
+
+### 数据源状态
+
+- 已接入：`erp_listing`、`amazon_marketplace_store_options`、AI-1 库存快照、AI-1 日历、AI-1 知识库。
+- 部分接入：竞品监控（价格 / 评分有数据；关键词排名与活动精确起止缺失）。
+- 待接入：Ads API、Buy Box、关键词排名、QA、货件、流量结构、真实成本 / 佣金 / 广告费。

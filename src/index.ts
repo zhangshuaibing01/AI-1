@@ -10,11 +10,12 @@
 import { handleApi } from "./api";
 import { handleMcpRequest } from "./gateway";
 import { runDailySync } from "./operations-sync";
+import { runDueTasks } from "./intelligence";
 import { readSession } from "./auth";
 import { redirect, SECURITY_HEADERS } from "./http";
 import type { Env } from "./types";
 
-const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js"];
+const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js", "/intel.js"];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
 function withSecurityHeaders(response: Response): Response {
@@ -33,6 +34,7 @@ async function serveAsset(request: Request, env: Env, pathname: string): Promise
   if (pathname === "/products") target = "/products.html";
   if (pathname === "/product") target = "/product.html";
   if (pathname === "/calendar") target = "/calendar.html";
+  if (pathname === "/intel") target = "/intel.html";
   const assetUrl = new URL(request.url);
   assetUrl.pathname = target;
   const assetRequest = new Request(assetUrl.toString(), request);
@@ -40,8 +42,9 @@ async function serveAsset(request: Request, env: Env, pathname: string): Promise
 }
 
 export default {
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runDailySync(env));
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (event.cron === "15 1 * * *") ctx.waitUntil(runDailySync(env));
+    ctx.waitUntil(runDueTasks(env));
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -91,6 +94,9 @@ export default {
       }
       if (pathname === "/calendar" || pathname === "/calendar.html") {
         return withSecurityHeaders(await serveAsset(request, env, "/calendar.html"));
+      }
+      if (pathname === "/intel" || pathname === "/intel.html") {
+        return withSecurityHeaders(await serveAsset(request, env, "/intel.html"));
       }
 
       const assetResponse = await env.ASSETS.fetch(request);

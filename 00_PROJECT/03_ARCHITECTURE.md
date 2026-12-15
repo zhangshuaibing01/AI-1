@@ -189,3 +189,34 @@ POST /api/auth/login
 
 - `Plan`：人工活动、价格计划；`Actual`：运营日志、实际售价、库存快照；`Forecast`：预测；`Competitor`：竞品观察。
 - 云端时间戳统一 UTC；业务日期按 `business_date` 保存，展示使用对应业务时区；计划结束不自动等于已完成。
+
+## P06-001 运营智能中枢架构
+
+```
+浏览器 /intel
+  ├─ 任务中心 ── ai_tasks / ai_task_runs
+  ├─ 巡检中心 ── inspection_items / inspection_runs / inspection_findings
+  ├─ AI 助手 ── ai_assistant_sessions / ai_assistant_messages
+  │              └─ ai_plan_versions / ai_plan_items / plan_dependencies
+  └─ 知识库 ── knowledge_documents / knowledge_versions / knowledge_chunks / knowledge_rules
+                     │
+Cloudflare Worker（/api/intel/*，管理员会话 + CSRF + 同源）
+  ├─ src/intelligence.ts        业务编排：调度、巡检、知识、计划、重算
+  ├─ src/intelligence-api.ts    P06 REST API
+  ├─ src/operations.ts          P05 产品 / 日历 / 价格计划 / 竞品复用
+  └─ src/operations-mcp.ts      P06 新增 9 个 ai1_* MCP 工具
+                     │
+D1 ai-1-db
+  ├─ P05 表原样复用：product_catalog、product_inventory_snapshots、calendar_events、product_price_plans、competitors…
+  ├─ P06 14 张表（0009）
+  └─ data_source_capabilities（0010，13 条能力映射）
+```
+
+关键口径：
+
+- 计划价格 = 参考价 ×（1 − 折扣）；参考价取最新 `product_price_observations.price_type='listing'`，缺失则不生成价格计划。
+- 缺少成本 / 佣金 / 广告费时 `min_margin=null`，计划明确提示无法校验利润。
+- 参考价重算生成新 `ai_plan_versions`，`parent_plan_id` 指向旧版本；旧版本与已确认 / 已执行事实不变。
+- 计划确认调用 P05 `createPricePlan` / `createEvent` / 内部任务创建；逐项捕获错误，返回 success / failed 明细，不宣称全部成功。
+- Cron：`*/15 * * * *` 检查到期任务；`15 1 * * *` 继续执行 P05 每日同步。两者互不替代。
+- 数据源能力表不保存密钥；密钥仍由 P05 加密凭证体系管理。

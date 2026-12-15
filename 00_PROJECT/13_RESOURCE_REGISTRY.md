@@ -45,3 +45,11 @@
 | Secrets | 未新增；沿用 `SESSION_SECRET` / `CREDENTIAL_MASTER_KEY` |
 | 付费资源 | 未新增、未购买 |
 | 1122 等其他项目 | 未修改、未绑定、未迁移 |
+
+## P06-001 资源变更（2026-12-15）
+
+- Worker `ai-1`：版本 `0.6.0`，Version ID `e539205d-87ab-4a41-8970-8850a10a8e6e`。
+- Cron：`*/15 * * * *`、`15 1 * * *`（UTC）。
+- 生产 D1 `ai-1-db`：新增 14 张 P06 表 + `data_source_capabilities`；20 项巡检、13 条数据源能力。
+- 新路由：`/intel`、`/api/intel/*`。
+- 未新增付费服务、未改密钥、未触碰 1122 及其他 Cloudflare 项目。

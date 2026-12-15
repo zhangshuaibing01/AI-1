@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { computeNextRun, KNOWLEDGE_CATEGORIES, INSPECTION_RESULTS } from "../../src/intelligence";
+import { INTERNAL_TOOLS, internalToolsFor } from "../../src/operations-mcp";
+
+const FROM = new Date("2026-12-15T00:00:00.000Z"); // 北京时间 2026-12-15 08:00
+
+describe("任务调度时间（业务时区）", () => {
+  it("每日 09:00 上海时区：当天未到点则当天执行", () => {
+    expect(computeNextRun({ frequency: "daily", schedule_time: "09:00", timezone: "Asia/Shanghai" }, FROM)).toBe("2026-12-15T01:00:00.000Z");
+  });
+  it("每日 07:00 已过点则顺延到次日", () => {
+    expect(computeNextRun({ frequency: "daily", schedule_time: "07:00", timezone: "Asia/Shanghai" }, FROM)).toBe("2026-12-15T23:00:00.000Z");
+  });
+  it("每周一 09:00：从周二算出下周一", () => {
+    expect(computeNextRun({ frequency: "weekly", schedule_time: "09:00", schedule_day: 1, timezone: "Asia/Shanghai" }, FROM)).toBe("2026-12-21T01:00:00.000Z");
+  });
+  it("每月 1 日 09:00：已过则下月", () => {
+    expect(computeNextRun({ frequency: "monthly", schedule_time: "09:00", schedule_day: 1, timezone: "Asia/Shanghai" }, FROM)).toBe("2027-01-01T01:00:00.000Z");
+  });
+  it("一次性任务：未来日期返回、过去日期返回 null", () => {
+    expect(computeNextRun({ frequency: "once", schedule_time: "09:00", run_date: "2026-12-20", timezone: "Asia/Shanghai" }, FROM)).toBe("2026-12-20T01:00:00.000Z");
+    expect(computeNextRun({ frequency: "once", schedule_time: "09:00", run_date: "2026-12-01", timezone: "Asia/Shanghai" }, FROM)).toBeNull();
+  });
+  it("非法时间返回 null，不猜默认值", () => {
+    expect(computeNextRun({ frequency: "daily", schedule_time: "bad", timezone: "Asia/Shanghai" }, FROM)).toBeNull();
+  });
+});
+
+describe("P06 巡检与知识库常量", () => {
+  it("巡检结果只使用统一五级", () => {
+    expect(INSPECTION_RESULTS).toEqual(["normal", "warning", "critical", "insufficient", "pending"]);
+  });
+  it("知识库初始分类覆盖价格/活动/广告/库存/SOP/经验/平台", () => {
+    expect(KNOWLEDGE_CATEGORIES).toEqual(["price", "activity", "advertising", "inventory", "sop", "experience", "platform"]);
+  });
+});
+
+describe("P06 MCP 工具边界", () => {
+  it("新增任务/巡检/知识/计划工具均为 ai1_ 前缀", () => {
+    const p06 = INTERNAL_TOOLS.filter((t) => /task|inspection|knowledge|plan|findings/.test(t.name));
+    expect(p06.length).toBeGreaterThanOrEqual(9);
+    expect(p06.every((t) => t.name.startsWith("ai1_"))).toBe(true);
+  });
+  it("只读账号无法调用计划确认和任务执行", () => {
+    const readOnly = internalToolsFor(true, false).map((t) => t.name);
+    expect(readOnly).not.toContain("ai1_plan_confirm");
+    expect(readOnly).not.toContain("ai1_task_run");
+    expect(readOnly).toContain("ai1_knowledge_search");
+  });
+  it("写入工具不包含修改程序/配置的语义", () => {
+    const writes = INTERNAL_TOOLS.filter((t) => t.kind === "write");
+    expect(writes.some((t) => /deploy|config|source|github|secret/.test(t.name))).toBe(false);
+  });
+});
