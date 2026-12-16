@@ -101,7 +101,12 @@ jobs:
 
       - name: 校验 D1 数据库归属（ai-1-db）
         run: |
-          npx wrangler d1 info ai-1-db
+          if ! out=$(npx wrangler d1 info ai-1-db 2>&1); then
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | cut -c1-900)
+            echo "::error title=Wrangler D1 校验失败::$msg"
+            exit 1
+          fi
+          echo "$out"
 
       - name: 测试库迁移
         run: |
