@@ -37,13 +37,17 @@ jobs:
       - name: 类型检查
         run: npm run typecheck
 
-      - name: 安装浏览器验收用 Chromium
-        run: npx playwright-core install --with-deps chromium
-
-      - name: 解析 Chromium 可执行路径
+      - name: 解析或安装浏览器验收用 Chromium
         run: |
-          CHROME_PATH=$(node --input-type=module -e "import { chromium } from 'playwright-core'; console.log(chromium.executablePath());")
+          set -e
+          CHROME_PATH=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)
+          if [ -z "$CHROME_PATH" ]; then
+            # hosted runner 无系统浏览器时回退下载 Playwright Chromium（系统依赖由 runner 预装）
+            npx playwright-core install chromium
+            CHROME_PATH=$(node --input-type=module -e "import { chromium } from 'playwright-core'; console.log(chromium.executablePath());")
+          fi
           echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
+          echo "使用浏览器：$CHROME_PATH"
           test -x "$CHROME_PATH"
 
       - name: 单元测试（含真实 Chromium 浏览器验收）
