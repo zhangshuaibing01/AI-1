@@ -1,12 +1,14 @@
 name: Publish studio 3af94d8
 on:
-  push:
-    branches: [deploy/studio-3af94d8]
+  pull_request:
+    types: [opened]
+    branches: [main]
 permissions:
   contents: read
 concurrency: deploy-production
 jobs:
   publish:
+    if: github.head_ref == 'deploy/studio-3af94d8' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.sha == '3af94d8aecd44dd5f8785ce92660cd785cc60252'
     runs-on: ubuntu-latest
     environment: production
     steps:
