@@ -14,6 +14,10 @@ jobs:
       - name: Confirm release, D1 health and retired pages
         run: |
           site=https://ai-1.sorilo-uk.com
+          for path in / /login /workspace.js /product.js /studio/1.html /studio/1.js; do
+            curl -sS -o /dev/null -w "$path %{http_code} %{redirect_url} %{content_type} %{size_download}\n" "$site$path"
+          done
+          set -x
           for attempt in {1..12}; do
             if curl -fsS "$site/api/health" | jq -e '.version=="0.8.0" and .service=="ai-1" and .database=="ok"'; then break; fi
             sleep 5
