@@ -115,7 +115,48 @@ bindScenario("projection", (f, output) => {
 
   function metric(k, v, h) { return '<div class="card"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="h">' + esc(h || "") + "</div></div>"; }
 
+  const readLive = document.getElementById("read-live");
+  const liveStatus = document.getElementById("live-status");
+  const liveCards = document.getElementById("live-cards");
+  readLive.addEventListener("click", async () => {
+    const product = state.detail?.product;
+    if (!product || readLive.disabled) return;
+    readLive.disabled = true;
+    liveCards.replaceChildren();
+    liveStatus.textContent = "正在读取领星商品、业绩和利润…";
+    try {
+      const {snapshot} = await api("/api/intel/live/product?product_id=" + encodeURIComponent(productId) +
+        "&include=listing,performance,profit");
+      const asin = String(product.asin).toUpperCase();
+      const listing = snapshot?.listing;
+      if (!snapshot || snapshot.product_id !== productId || snapshot.store_id !== product.store_id ||
+          snapshot.asin !== asin || snapshot.source !== "lingxing-mcp" ||
+          (listing && (listing.asin !== asin || listing.store_id !== product.store_id ||
+            (product.sku && listing.msku !== product.sku)))) {
+        throw Error("返回的商品身份不符，已停止展示。");
+      }
+      const perf = snapshot.performance, profit = snapshot.profit;
+      const display = n => Number.isFinite(n) ? String(n) : "数据不足";
+      const labels = {listing:"商品",performance:"业绩",profit:"利润"};
+      const issues = (snapshot.errors || []).map(e => (labels[e.section] || "接口") + " · " + e.message);
+      liveStatus.textContent = "领星 MCP · " + new Date(snapshot.fetched_at).toLocaleString("zh-CN") +
+        (issues.length ? " ｜ " + issues.join(" ｜ ") : "");
+      liveCards.innerHTML = [
+        metric("FBA 可售", esc(display(listing?.available_qty)), "当前商品"),
+        metric("近 30 天销量", esc(display(perf?.units)), "店铺内 ASIN 合计"),
+        metric("近 30 天访问次数", esc(display(perf?.sessions)), "店铺内 ASIN 合计"),
+        metric("近 90 天毛利", esc(Number.isFinite(profit?.gross_profit) ?
+          money(profit.gross_profit, profit.currency) : "数据不足"), "店铺内 ASIN 合计")
+      ].join("");
+    } catch (error) {
+      liveStatus.textContent = error.message || "领星读取失败，请重试";
+    } finally { readLive.disabled = false; }
+  });
+
   function renderProfile() {
+    const current = state.detail.product;
+    readLive.disabled = !current.asin || !current.store_id || current.node_type === "parent" || current.is_active === 0;
+    if (readLive.disabled) liveStatus.textContent = "请选择有店铺和 ASIN 的有效子体或独立商品。";
     var d = state.detail, p = d.product, s = d.snapshot || {}, f = d.forecast || {};
     var cards = "";
     cards += metric("当前售价", s.latest_price != null ? money(s.latest_price, s.latest_currency) : "—", s.price_date ? "观察日 " + s.price_date : "领星 Listing 最近同步");

@@ -93,6 +93,13 @@
   </div>
 
   <section id="tab-profile" class="op-section show">
+    <div class="panel">
+      <h3>领星实时数据</h3>
+      <button type="button" class="btn btn-primary" id="read-live" disabled>读取领星数据</button>
+      <p class="muted" id="live-status" role="status">按需读取，不更新已保存的快照。</p>
+      <div class="cards" id="live-cards"></div>
+    </div>
+    <h3>已保存的快照与预测</h3>
     <div class="cards" id="metric-cards"></div>
     <div class="panel"><h3>产品档案</h3><div class="kv" id="profile-kv"></div></div>
     <div class="panel"><h3>标签</h3><div id="profile-tags"></div></div>

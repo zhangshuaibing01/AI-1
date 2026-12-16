@@ -20,6 +20,7 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
   const wait=new Promise(resolve=>release=resolve);
   const firstRequest=new Promise(resolve=>started=resolve);
   const writes=[];
+  let reads=0;
   await page.route("**/*",async route=>{
     const req=route.request();
     const url=new URL(req.url()), path=url.pathname;
@@ -34,6 +35,12 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
       json={items:[item(store)],total:1};
     }
     if (path==="/api/operations/product/b") json={detail:{product:item("b")}};
+    if (path==="/api/intel/live/product") {
+      reads++;
+      json={snapshot:{product_id:"b",store_id:reads===1?"b":"a",asin:"SAME",source:"lingxing-mcp",
+        fetched_at:"2026-01-01T00:00:00Z",listing:{store_id:"b",asin:"SAME",msku:"SKU-b",available_qty:42},
+        performance:{units:0,sessions:20},profit:null,errors:[{section:"profit",message:"无法匹配"}]}};
+    }
     return route.fulfill({json});
   });
   try {
@@ -48,6 +55,16 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
     expect(await page.textContent("#rows")).toContain("SKU-b");
     expect(await page.textContent("#rows")).not.toContain("SKU-a");
     await page.goto("http://127.0.0.1/product.html?id=b");
+    await page.waitForSelector("#read-live:enabled");
+    expect(reads).toBe(0);
+    await page.click("#read-live");
+    await page.waitForSelector("#live-cards .card");
+    expect(await page.locator("#live-cards .v").allTextContents()).toEqual(["42","0","20","数据不足"]);
+    expect(await page.textContent("#live-status")).toContain("无法匹配");
+    await page.click("#read-live");
+    await page.waitForSelector("#read-live:enabled");
+    expect(await page.textContent("#live-status")).toContain("身份不符");
+    expect(await page.textContent("#live-cards")).toBe("");
     await page.click('[data-tab="profit"]');
     async function calculate(id,fields) {
       for(const [key,value] of Object.entries(fields)) await page.fill('#'+id+' [name='+key+']',String(value));
