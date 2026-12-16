@@ -1,6 +1,6 @@
 # 项目进度
 
-> 最后更新：2026-12-16（P08-001 基线核对 + 0.8.0 状态对齐）
+> 最后更新：2026-12-16（P08-UI-001 页面架构永久规范 + P08-005-A 开发状态）
 >
 > 当前线上版本：`0.8.0` ｜ `main` HEAD：`6f609eb` ｜ 当前架构基线：ARCH-001 V1.0 + V2 十二页矩阵 ｜ 最新提交与 CI 以 GitHub `main` HEAD 为准
 
@@ -31,6 +31,13 @@
 - 十二项统一业务导航（`public/workspace.js`）；旧设计预览地址已下线并跳转
 - AI-1 MCP 对外可见工具（P07-002 后）：只读账号 14 个、读写账号 27 个；`lingxing_*` 4 个与 `ai1_live_product` 已全身份下线，直调返回 `LINGXING_PROXY_DISABLED`
 - CI：类型检查 + 146 项单测（本地复核通过，另 2 项浏览器用例需 Chrome）+ 安全审计 + 密钥扫描 + 构建
+
+## P08-UI-001 / P08-005-A 进行中状态（2026-12-16）
+
+- **页面架构永久规范已建立**：`00_PROJECT/42`–`50`、`page-registry.json`、README/AGENTS/00_START_HERE/03_ARCHITECTURE/05_PROGRESS/09_HANDOVER 入口。任何后续 AI 先读全局开发规范 → 42–50 契约与注册表 → 当前任务/进度/源码。
+- **P08-UI-001 前端统一整改**：已新增公共 `public/data-status.js` 与 `public/product-context.js` 基础库及单测、第 01 页按规范标注「未接入」数据状态（详见 [51 实施报告](51_P08-UI-001_IMPLEMENTATION_REPORT.md)）；其余页面整改为待办，不得宣称完成。
+- **P08-005-A（PR [#5](https://github.com/zhangshuaibing01/AI-1/pull/5)，open）**：后端身份/模型网关/预算/迁移 0012 与第 11/12 页前端（内置模型面板、模型配置中心）已提交在 `feature/p08-005-a`；未合并 main、未部署、未应用生产迁移；真实模型调用/真实领星连接/浏览器 UI 验证未完成。
+- 验收口径：十二页 0 页达到生产验收；逐项状态见 [50 实现矩阵](50_P08-UI-001_IMPLEMENTATION_MATRIX.md)。
 
 ## 线上验证（2026-12-16）
 
