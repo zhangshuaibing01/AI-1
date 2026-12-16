@@ -1,0 +1,78 @@
+name: Verify production (read-only)
+
+# 长期生产验证机制：只读、手动触发、不依赖任何 secrets、不执行部署。
+# 取代临时分支 deploy/ai1-080-6f609eb 上的 release080.yml。
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: "期望生产版本（例如 0.8.0）"
+        required: true
+        default: "0.8.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'zhangshuaibing01/AI-1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 健康检查与版本
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          site=https://ai-1.sorilo-uk.com
+          body=""
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            body=$(curl -fsS "$site/api/health" || true)
+            if echo "$body" | jq -e --arg v "$EXPECTED_VERSION" '.service == "ai-1" and .status == "ok" and .database == "ok" and .version == $v' >/dev/null; then
+              echo "健康检查通过：$body"
+              exit 0
+            fi
+            echo "等待生产就绪 ($i/12): $body"
+            sleep 5
+          done
+          echo "健康检查失败：$body"
+          exit 1
+
+      - name: 匿名访问控制
+        run: |
+          set -euo pipefail
+          site=https://ai-1.sorilo-uk.com
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/")" = "302"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/products")" = "302"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/mcp")" = "405"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "$site/mcp")" = "401"
+          echo "匿名访问控制通过"
+
+      - name: 正式入口与静态资源
+        run: |
+          set -euo pipefail
+          site=https://ai-1.sorilo-uk.com
+          curl -fsS "$site/login" | grep -q 'login.js'
+          for asset in workspace.js styles.css app.js product.js products.js calendar.js intel.js; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$site/$asset")
+            test "$code" = "200" || { echo "FAIL $asset => $code"; exit 1; }
+          done
+          curl -fsS "$site/workspace.js" | grep -q '运营工作台'
+          echo "正式入口与静态资源通过"
+
+      - name: 旧设计预览地址已下线
+        run: |
+          set -euo pipefail
+          site=https://ai-1.sorilo-uk.com
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            a=$(curl -sS -o /dev/null -w '%{http_code}' "$site/studio/$n.html")
+            b=$(curl -sS -o /dev/null -w '%{http_code}' "$site/studio/$n.js")
+            test "$a" = "302" || { echo "FAIL /studio/$n.html => $a"; exit 1; }
+            test "$b" = "410" || { echo "FAIL /studio/$n.js => $b"; exit 1; }
+          done
+          echo "旧 studio 页面已下线"
