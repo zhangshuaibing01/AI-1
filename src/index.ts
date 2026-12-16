@@ -20,7 +20,7 @@ const PUBLIC_ASSET_PREFIXES = [
   "/workspace.js", "/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js",
   "/products.js", "/product.js", "/calendar.js", "/intel.js", "/model-config.js",
   "/page-shell.css", "/page-shell.js", "/product-catalog.js", "/page-workspaces.js",
-  "/product-context.js", "/data-status.js", "/overview-workbench.js"
+  "/product-context.js", "/data-status.js", "/overview-workbench.js", "/integrations-sections.js"
 ];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
