@@ -8,4 +8,5 @@
   document.write('<script src="/page-shell.js"><\/script>');
   document.write('<script type="module" src="/product-catalog.js"><\/script>');
   document.write('<script type="module" src="/page-workspaces.js"><\/script>');
+  document.write('<script src="/integrations-sections.js"><\/script>');
 })();
