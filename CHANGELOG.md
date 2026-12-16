@@ -162,3 +162,7 @@
 ## V2 开发分支
 
 [十二页需求与验收矩阵](00_PROJECT/29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](00_PROJECT/34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。
+
+## V2 第二批（未发布）
+
+78134fc 增加店铺与商品归属校验、计划重算回滚、任务时区与调度去重、审核运营草稿、双宽度浏览器测试。参见 [执行报告](00_PROJECT/34_V2_EXECUTION_REPORT.md)。

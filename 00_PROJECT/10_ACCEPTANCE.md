@@ -269,3 +269,8 @@
 ## V2 开发分支
 
 [十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。
+
+
+## V2 第二批 · 78134fc
+
+云端 145 项测试通过，含双宽度 Chromium 及内存 SQLite。真实连接、模型、D1 及生产闭环未验收。 详见 [执行报告](34_V2_EXECUTION_REPORT.md)。

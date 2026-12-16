@@ -188,3 +188,8 @@ npx wrangler dev --local --port 8788
 ## V2 开发分支
 
 [十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。
+
+
+## V2 第二批 · 78134fc
+
+从 local/ai1-matching 的代码提交 78134fc 接续。PR #1 远端仍为 4bcc2ea。未发布或操作生产数据。不要将本地测试结果视作远端 CI。 详见 [执行报告](34_V2_EXECUTION_REPORT.md)。
