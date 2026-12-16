@@ -108,10 +108,33 @@ jobs:
           fi
           echo "$out"
 
-      - name: 测试库迁移（可选诊断）
-        continue-on-error: true
+      - name: 校验生产库历史迁移并补齐迁移记录
         run: |
-          npx wrangler d1 migrations apply ai-1-test-db --remote -c wrangler.test.jsonc
+          getval() {
+            out=$(npx wrangler d1 execute ai-1-db --remote --json --command "$1" 2>&1)
+            json=$(printf '%s' "$out" | sed -n '/^\[/,$p')
+            val=$(printf '%s' "$json" | jq -r '.[0].results[0].n' 2>/dev/null || true)
+            if [ -z "$val" ] || [ "$val" = "null" ]; then
+              msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | tail -c 900)
+              echo "::error title=生产库历史迁移校验查询失败::$msg" >&2
+              return 1
+            fi
+            printf '%s' "$val"
+          }
+          tables=$(getval "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('mcp_tool_catalog','product_stores','product_catalog','product_tags','product_tag_assignments','product_sync_jobs','product_calendar_events','product_price_plans','product_price_observations','product_operation_logs','product_operation_log_revisions','product_inventory_snapshots','product_inventory_forecasts','competitors','product_competitor_links','competitor_price_snapshots','competitor_activity_records','competitor_rating_snapshots','keyword_observations','operation_sync_jobs','operation_settings','ai_tasks','ai_task_runs','inspection_items','inspection_runs','inspection_findings','knowledge_documents','knowledge_versions','knowledge_chunks','knowledge_rules','ai_assistant_sessions','ai_assistant_messages','ai_plan_versions','ai_plan_items','plan_dependencies','data_source_capabilities');") || exit 1
+          cols=$(getval "SELECT COUNT(*) AS n FROM pragma_table_info('product_catalog') WHERE name IN ('is_synthetic','display_name');") || exit 1
+          seeds=$(getval "SELECT COUNT(*) AS n FROM data_source_capabilities WHERE id LIKE 'ds_p06_002_%';") || exit 1
+          echo "历史迁移校验: tables=$tables/36 columns=$cols/2 0011Seeds=$seeds/12"
+          if [ "$tables" != "36" ] || [ "$cols" != "2" ] || [ "$seeds" != "12" ]; then
+            echo "::error title=生产库历史迁移校验未通过::tables=$tables/36 columns=$cols/2 0011Seeds=$seeds/12，停止自动回填"
+            exit 1
+          fi
+          if ! out=$(npx wrangler d1 execute ai-1-db --remote --command "INSERT OR IGNORE INTO d1_migrations (name, applied_at) VALUES ('0005_tool_catalog.sql', CURRENT_TIMESTAMP), ('0006_product_catalog.sql', CURRENT_TIMESTAMP), ('0007_product_parent_synthetic.sql', CURRENT_TIMESTAMP), ('0008_operations_center.sql', CURRENT_TIMESTAMP), ('0009_intelligence_center.sql', CURRENT_TIMESTAMP), ('0010_data_sources.sql', CURRENT_TIMESTAMP), ('0011_p06_002_live_mcp.sql', CURRENT_TIMESTAMP);" 2>&1); then
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | tail -c 900)
+            echo "::error title=补齐历史迁移记录失败::$msg"
+            exit 1
+          fi
+          echo "已校验并补齐 0005-0011 历史迁移记录"
 
       - name: 生产库迁移
         run: |
