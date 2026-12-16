@@ -129,7 +129,7 @@ import { createProductContext } from "/product-context.js";
       return;
     }
     state.unauthorized = "";
-    box.textContent = "客户 " + scope.scope.entity_id + " · 店铺 " + (scope.store.store_name || scope.store.store_id) + " · 站点 " + scope.scope.marketplace + " · 领星 MCP";
+    box.textContent = "客户 " + scope.scope.entity_id + " · 店铺 " + (scope.store.store_name || scope.store.store_id) + " · 站点 " + scope.scope.marketplace + " · " + scope.scope.connection;
   }
 
   function loadProducts() {
@@ -305,7 +305,7 @@ import { createProductContext } from "/product-context.js";
       var s = shell(); var scope = s ? s.getScope() : null;
       state.storeId = scope && scope.ok ? scope.scope.store_id : ((scope && scope.store) ? scope.store.store_id : "");
       renderStoreOptions(); renderScope();
-      if (state.storeId) {
+      if (state.storeId && scope && scope.ok) {
         loadProducts();
         var key = state.storeId + "|" + (scope && scope.ok ? scope.scope.marketplace : "");
         if (state.contextLoadedFor !== key) { state.contextLoadedFor = key; loadContextFromUrl(); }
@@ -318,7 +318,7 @@ import { createProductContext } from "/product-context.js";
       var q = document.getElementById("ps-cat-q"); if (q) q.value = "";
       var tag = document.getElementById("ps-cat-tag"); if (tag) tag.value = "";
       renderStoreOptions(); renderScope(); renderList();
-      if (state.storeId) loadProducts();
+      if (state.storeId && scope && scope.ok) loadProducts();
       window.dispatchEvent(new CustomEvent("ai1:context-cleared", { detail: { status: "scope_changed", message: "已切换店铺/授权范围，旧请求与旧产品上下文已清除" } }));
     });
     window.addEventListener("ai1:product-context", function () { renderList(); });
