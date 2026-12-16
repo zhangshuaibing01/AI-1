@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+import vm from "node:vm";
 
 const root = resolve(process.cwd());
 const registry = JSON.parse(readFileSync(resolve(root, "00_PROJECT/page-registry.json"), "utf8"));
@@ -68,3 +69,87 @@ describe("P08-UI-001 page registry contract", () => {
     expect(agents).toContain("强制读取顺序");
   });
 });
+
+describe("page-registry.json 与 page-shell.js / 实际源码一致性", () => {
+  function loadShell() {
+    const code = readFileSync(resolve(root, "public/page-shell.js"), "utf8");
+    const listeners = [];
+    const document = {
+      readyState: "loading",
+      addEventListener: (...args) => listeners.push(args),
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({ style: {}, setAttribute() {}, append() {}, appendChild() {}, set innerHTML(v) { this._h = v; }, get innerHTML() { return this._h || ""; } }),
+      body: { classList: { add() {}, remove() {}, toggle() {} }, dataset: {}, children: [], querySelector: () => null, appendChild() {} }
+    };
+    const windowObj = { addEventListener: () => {} };
+    const context = {
+      window: windowObj, document,
+      location: { pathname: "/", hash: "", href: "http://127.0.0.1/", origin: "http://127.0.0.1" },
+      history: { replaceState() {} },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      URL, URLSearchParams, Headers: class { has() { return false; } set() {} },
+      CustomEvent: class {}
+    };
+    vm.runInNewContext(code, context);
+    return windowObj.AI1PageShell;
+  }
+  it("一级页面名称/顺序/分区标题与注册表逐项一致", () => {
+    const shell = loadShell();
+    expect(shell.pages).toHaveLength(12);
+    for (const page of registry.pages) {
+      const sp = shell.pages.find((p) => p.id === page.page_id);
+      expect(sp, page.page_id).toBeTruthy();
+      expect(sp.name).toBe(page.page_name);
+      expect(sp.sections).toEqual(page.section_labels);
+      if (["09", "10", "11", "12"].includes(page.page_id)) expect(page.section_ids.length).toBe(page.section_labels.length);
+    }
+    expect(shell.validateRegistry(registry)).toEqual([]);
+  });
+  it("09–11 二级导航在 intel.html 都有唯一真实工作区，12 页各分区独立渲染", () => {
+    const shell = loadShell();
+    const intelHtml = readFileSync(resolve(root, "public/intel.html"), "utf8");
+    const p12 = readFileSync(resolve(root, "public/integrations-sections.js"), "utf8");
+    const routes = new Set();
+    for (const pid of ["09", "10", "11"]) {
+      for (const item of shell.subnav[pid]) {
+        expect(routes.has(item.route), "route unique " + item.route).toBe(false);
+        routes.add(item.route);
+        expect(item.section_id).toMatch(/^S\d+_/);
+        expect(item.id).toBeTruthy();
+        if (item.route.startsWith("/intel#")) {
+          const map = pid === "09" ? { queue: "#tasks", "task-config": "#tasks/config", inspections: "#inspections", strategy: "#strategy", exceptions: "#exceptions", runs: "#runs" }
+            : pid === "10" ? { knowledge: "#knowledge", rules: "#knowledge/rules", organize: "#knowledge/organize", review: "#knowledge/review", calls: "#knowledge/calls" }
+            : { chat: "#assistant", capability: "#assistant/capability", strategy: "#assistant/strategy", budget: "#assistant/budget", logs: "#assistant/logs" };
+          expect(item.route).toBe("/intel" + map[item.id]);
+          expect(intelHtml).toContain('data-intel-section="' + pid + "-" + (item.id === "queue" ? "queue" : item.id) + '"');
+        }
+        if (pid === "11" && item.id === "access") expect(item.route).toBe("/ai");
+      }
+    }
+    for (const item of shell.subnav["12"]) {
+      expect(routes.has(item.route)).toBe(false);
+      routes.add(item.route);
+      if (item.id === "model-config") expect(item.route).toBe("/model-config.html");
+      else {
+        expect(item.route).toContain("section=" + item.id);
+        if (item.id !== "software") expect(p12).toContain('"' + item.id + '"');
+      }
+    }
+    expect(routes.size).toBe(6 + 5 + 6 + 6);
+  });
+  it("明确区分 defined / implemented / wired / accepted，不把未部署分支标为已验收", () => {
+    expect(registry.delivery_status_definitions).toHaveProperty("defined");
+    expect(registry.delivery_status_definitions).toHaveProperty("implemented");
+    expect(registry.delivery_status_definitions).toHaveProperty("wired");
+    expect(registry.delivery_status_definitions).toHaveProperty("accepted");
+    expect(registry.delivery_status.accepted).toBe(false);
+    for (const pid of ["09", "10", "11", "12"]) {
+      for (const item of registry.pages.find((p) => p.page_id === pid).subnav) {
+        expect(["defined", "wired"]).toContain(item.state);
+      }
+    }
+  });
+});
+
