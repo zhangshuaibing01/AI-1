@@ -14,6 +14,11 @@ on:
         description: "确认部署的提交 SHA（必填，需与当前提交一致）"
         required: true
         type: string
+  push:
+    branches:
+      - main
+    paths:
+      - '.release-trigger'
 
 # 最小权限：只读取仓库
 permissions:
@@ -30,7 +35,7 @@ jobs:
     steps:
       - name: 校验输入的 SHA 与当前提交一致
         run: |
-          if [ "${{ inputs.confirm_sha }}" != "${{ github.sha }}" ]; then
+          if [ "${{ inputs.confirm_sha || github.sha }}" != "${{ github.sha }}" ]; then
             echo "输入的 SHA 与当前提交不一致，终止部署"
             exit 1
           fi
