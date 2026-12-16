@@ -14,11 +14,6 @@ on:
         description: "确认部署的提交 SHA（必填，需与当前提交一致）"
         required: true
         type: string
-  push:
-    branches:
-      - main
-    paths:
-      - '.release-trigger'
 
 # 最小权限：只读取仓库
 permissions:
@@ -35,18 +30,10 @@ jobs:
     steps:
       - name: 校验输入的 SHA 与当前提交一致
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.confirm_sha }}" != "${{ github.sha }}" ]; then
+          if [ "${{ inputs.confirm_sha }}" != "${{ github.sha }}" ]; then
             echo "输入的 SHA 与当前提交不一致，终止部署"
             exit 1
           fi
-          echo "部署提交校验通过: ${{ github.sha }}"
-
-  credentials:
-    name: 凭证检查
-    needs: guard
-    environment: production
-    runs-on: ubuntu-latest
-    steps:
       - name: 校验 Cloudflare 凭证是否存在
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -60,7 +47,7 @@ jobs:
 
   test:
     name: 云端测试
-    needs: credentials
+    needs: guard
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
