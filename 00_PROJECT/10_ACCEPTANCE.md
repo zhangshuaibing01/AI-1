@@ -274,3 +274,8 @@
 ## V2 第二批 · 78134fc
 
 云端 145 项测试通过，含双宽度 Chromium 及内存 SQLite。真实连接、模型、D1 及生产闭环未验收。 详见 [执行报告](34_V2_EXECUTION_REPORT.md)。
+
+
+## 领星 MCP · b0b3f9f
+
+类型检查、15 个文件 147 项测试、Wrangler dry-run 通过。JSON、SSE、手机宽度与桌面宽度均采用模拟响应，未做真实接口验收。

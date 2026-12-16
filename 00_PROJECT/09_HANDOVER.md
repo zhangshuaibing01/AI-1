@@ -193,3 +193,8 @@ npx wrangler dev --local --port 8788
 ## V2 第二批 · 78134fc
 
 从 local/ai1-matching 的代码提交 78134fc 接续。PR #1 远端仍为 4bcc2ea。未发布或操作生产数据。不要将本地测试结果视作远端 CI。 详见 [执行报告](34_V2_EXECUTION_REPORT.md)。
+
+
+## 领星 MCP · b0b3f9f
+
+旧生产对接记录为 connected，1 个生效账号，历史同步完成 38 次。正式站访问未获放行，未验证实时连接。沿用原服务端凭证，不迁移或导出。
