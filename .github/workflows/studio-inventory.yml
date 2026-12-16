@@ -1,12 +1,20 @@
-name: Asset inventory
+name: Verify studio
 on:
   push:
     branches: [check/studio-assets]
 permissions:
   contents: read
 jobs:
-  inspect:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: find public -type f -exec sha256sum {} +
+      - name: Check production
+        run: |
+          site=https://ai-1.sorilo-uk.com
+          curl -fsS --retry 3 "$site/api/health" -o /dev/null
+          curl -fsS "$site/login" | grep -qi '<title'
+          for n in {1..12}; do
+            result=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$site/studio/$n.html")
+            echo "$n $result"
+            [[ "$result" =~ ^30[12378].https://ai-1.sorilo-uk.com/login$ ]]
+          done
