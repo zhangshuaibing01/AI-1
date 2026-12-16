@@ -8,6 +8,13 @@
     });
   };
 
+  const target = new URLSearchParams(location.search).get("view");
+  const labels = new Map([["competitors","市场与竞品"],["ads","关键词与广告"],["profit","价格与利润"],["inventory","库存与货件"],["logs","运营记录"]]);
+  const targetView = labels.has(target) ? "&view="+target : "";
+  if (targetView) {
+    document.querySelector(".pc-top h1").textContent=labels.get(target);
+    document.querySelector(".pc-top .sub").textContent="请先选择店铺，再选择商品进入"+labels.get(target);
+  }
   var csrfToken = null;
   var state = {
     stores: [],
@@ -107,7 +114,7 @@
       '<td class="mono" data-label="ASIN">' + esc(item.asin || "") + kindBadge(item) + "</td>" +
       '<td class="mono" data-label="FNSKU">' + esc(item.fnsku || "") + "</td>" +
       '<td data-label="标签">' + tagChips(item.tags, item.id) + "</td>" +
-      '<td data-label="子体数">' + (item.node_type === "parent" ? item.child_count : "") + '<a class="op-link" href="/product?id=' + encodeURIComponent(item.id) + '">运营</a></td>' +
+      '<td data-label="子体数">' + (item.node_type === "parent" ? item.child_count : "") + '<a class="op-link" href="/product?id=' + encodeURIComponent(item.id) + targetView + '">' + (labels.get(target)||"运营") + '</a></td>' +
       "</tr>";
     if (expandable && open && state.children[item.id]) {
       html += state.children[item.id].map(function (c) { return rowHtml(c, true); }).join("");

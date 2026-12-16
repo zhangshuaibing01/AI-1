@@ -128,7 +128,7 @@
   }
 
   var titles = {
-    overview: "系统总览",
+    overview: "运营工作台",
     integrations: "软件对接",
     workflows: "自动化工作流",
     agents: "AI 模型与智能体",

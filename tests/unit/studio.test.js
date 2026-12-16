@@ -11,7 +11,7 @@ const server = createServer((req,res) => {
     return;
   }
   res.setHeader('Content-Type',req.url.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8');
-  try { res.end(readFileSync('public/studio'+req.url)); }
+  try { res.end(readFileSync('00_PROJECT/studio-archive'+req.url)); }
   catch { res.writeHead(404).end(); }
 });
 
@@ -33,10 +33,10 @@ afterAll(async () => {
 
 for (let n=1;n<=12;n++) {
   it('renders studio page '+n,async ()=>{
-    const html=readFileSync('public/studio/'+n+'.html','utf8');
+    const html=readFileSync('00_PROJECT/studio-archive/'+n+'.html','utf8');
     expect(html).toContain('演示数据');
     expect(html).not.toContain('<script>');
-    new Script(readFileSync('public/studio/'+n+'.js','utf8'));
+    new Script(readFileSync('00_PROJECT/studio-archive/'+n+'.js','utf8'));
     if (!browser) return;
     for (const width of [1440,390]) {
       const page=await browser.newPage({viewport:{width,height:900}});

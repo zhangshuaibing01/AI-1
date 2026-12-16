@@ -31,6 +31,8 @@
 
   function switchTab(name){
     state.tab=name;
+    if (location.hash !== "#"+name) history.replaceState(null,"","#"+name);
+    window.dispatchEvent(new Event("workspacechange"));
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"),function(b){b.classList.toggle("active",b.dataset.tab===name);});
     Array.prototype.forEach.call(document.querySelectorAll(".pane"),function(p){p.classList.toggle("active",p.id==="pane-"+name);});
     if(name==="tasks"){loadTasks();loadRuns();}

@@ -87,6 +87,7 @@
     <button data-tab="profile" class="active">产品档案</button>
     <button data-tab="calendar">运营日历</button>
     <button data-tab="logs">运营日志</button>
+    <button data-tab="ads">关键词与广告</button>
     <button data-tab="profit">价格与利润</button>
     <button data-tab="inventory">库存与货件</button>
     <button data-tab="competitors">竞品监控</button>
@@ -127,6 +128,14 @@
     </div>
   </section>
 
+  <section id="tab-ads" class="op-section">
+    <div class="panel">
+      <h3>关键词与广告</h3>
+      <p class="muted">关键词按 ASIN 查询。广告活动为整个店铺的数据，金额采用报表原币。零订单不计算每单成本。</p>
+      <button type="button" class="btn btn-primary" id="read-ads">读取领星广告报表</button>
+      <div id="ads-results" aria-live="polite"></div>
+    </div>
+  </section>
   <section id="tab-profit" class="op-section">
 <form class="panel" id="pricing"><h3>贡献利润测算</h3><p class="muted">同币种、同周期，每单至少一件。收入扣除佣金、逐件成本和广告费，未计固定开支。仅供试算，不保存或调价。</p><p id="pricing-source"></p><div class="form-grid"><label>单件售价<input style="width:100%" required name="price" type="number" min="0" step="any"></label><label>单件综合成本（不含佣金及广告）<input style="width:100%" required name="cost" type="number" min="0" step="any"></label><label>佣金率（%）<input style="width:100%" required name="rate" type="number" min="0" step="any"></label><label>总销量（件）<input style="width:100%" required name="units" type="number" min="0" step="1"></label><label>广告费<input style="width:100%" required name="spend" type="number" min="0" step="any"></label><label>广告归因订单<input style="width:100%" required name="orders" type="number" min="0" step="1"></label></div><p><button type="submit" class="btn btn-primary">计算方案</button></p><div aria-live="polite" style="overflow:auto;max-height:420px"></div></form>
   </section>
@@ -201,6 +210,7 @@
   </div>
 </div>
 
+<script src="/workspace.js"></script>
 <script type="module" src="/product.js"></script>
 </body>
 </html>

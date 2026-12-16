@@ -25,7 +25,7 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
     const req=route.request();
     const url=new URL(req.url()), path=url.pathname;
     if (req.method()!=="GET") writes.push(path);
-    if (/^\/(products?\.(js|html)|scenario-math\.js|styles\.css)$/.test(path)) {
+    if (/^\/(products?\.(js|html)|workspace\.js|scenario-math\.js|styles\.css)$/.test(path)) {
       return route.fulfill({body:readFileSync("public"+path),contentType:path.endsWith("js")?"text/javascript":path.endsWith("css")?"text/css":"text/html; charset=utf-8"});
     }
     let json={stores,items:[],forecast:{}};
@@ -46,6 +46,7 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
   try {
     await page.goto("http://127.0.0.1/products.html");
     await firstRequest;
+    expect(await page.locator("[data-page]").count()).toBe(12);
     await page.click('[data-store="b"]');
     await page.waitForSelector('[data-id="b"]');
     const response=page.waitForResponse(r=>r.url().includes("store_id=a"));
@@ -54,7 +55,9 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
     expect(await page.textContent("#rows")).toContain("SKU-b");
     expect(await page.textContent("#rows")).not.toContain("SKU-a");
-    await page.goto("http://127.0.0.1/product.html?id=b");
+    await page.goto("http://127.0.0.1/product.html?id=b&view=ads");
+    await page.waitForSelector("#tab-ads.show");
+    await page.click('[data-tab="profile"]');
     await page.waitForSelector("#read-live:enabled");
     expect(reads).toBe(0);
     await page.click("#read-live");

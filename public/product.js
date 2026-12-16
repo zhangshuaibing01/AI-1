@@ -356,7 +356,49 @@ bindScenario("projection", (f, output) => {
     }).catch(function (e) { document.getElementById("comp-history-body").innerHTML = '<div class="banner error" style="display:block">' + esc(e.message) + "</div>"; });
   }
 
+  const adsButton = document.getElementById("read-ads");
+  adsButton.addEventListener("click",async () => {
+    if (!state.detail || adsButton.disabled) return;
+    const p = state.detail.product;
+    const output=document.getElementById("ads-results");
+    adsButton.disabled=true;
+    output.textContent="正在读取店铺报表…";
+    try {
+      const {snapshot:s}=await api("/api/intel/live/product?product_id="+encodeURIComponent(productId)+"&include=ads,keyword");
+      if (!s || s.source!=="lingxing-mcp" || s.product_id!==productId || s.store_id!==p.store_id ||
+          s.asin!==String(p.asin).toUpperCase() || (s.ads && s.ads.scope!=="store")) {
+        throw Error("返回数据归属不符，已停止展示");
+      }
+      const amount=n=>Number.isFinite(n)?n.toFixed(2):"数据不足";
+      const a=s.ads;
+      const keyword=s.keyword;
+      const tracked=keyword?.tracked && keyword.asin===s.asin ? keyword.keyword_count : null;
+      output.innerHTML='<div class="cards">'+metric("跟踪关键词",esc(tracked??"数据不足"),"当前 ASIN · 数量")+
+        metric("广告花费",amount(a?.spend_total),"店铺 · 近 30 天")+
+        metric("广告销售额",amount(a?.sales_total),"店铺 · 近 30 天")+
+        metric("广告投入产出比",amount(a?.roas),"店铺 · ROAS")+'</div>';
+      if (a?.campaigns?.length) {
+        const box=document.createElement("div");
+        box.style.overflowX="auto";
+        box.innerHTML='<table class="op"><thead><tr><th>店铺广告活动</th><th>花费</th><th>订单</th><th>每单成本</th></tr></thead><tbody>'+
+          a.campaigns.map(c=>'<tr><td>'+esc(c.name||c.campaign_id)+'</td><td>'+amount(c.spend)+'</td><td>'+
+            esc(c.orders??"—")+'</td><td>'+(c.orders>0 && Number.isFinite(c.spend)?amount(c.spend/c.orders):"—")+'</td></tr>').join("")+'</tbody></table>';
+        output.append(box);
+      }
+      const note=document.createElement("p");
+      note.className="muted";
+      note.textContent="领星 MCP · "+new Date(s.fetched_at).toLocaleString("zh-CN")+" "+(s.errors||[]).filter(e=>["ads","promotion_words"].includes(e.section)).map(e=>e.message).join(" · ");
+      output.append(note);
+    } catch (e) { output.textContent=e.message; }
+    finally { adsButton.disabled=false; }
+  });
+
   function switchTab(tab) {
+    if (!["profile","calendar","logs","ads","profit","inventory","competitors"].includes(tab)) return;
+    const url=new URL(location.href);
+    url.searchParams.set("view",tab);
+    history.replaceState(null,"",url);
+    window.dispatchEvent(new Event("workspacechange"));
     state.tab = tab;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("active", b.getAttribute("data-tab") === tab); });
     Array.prototype.forEach.call(document.querySelectorAll(".op-section"), function (s) { s.classList.toggle("show", s.id === "tab-" + tab); });
@@ -463,6 +505,6 @@ bindScenario("projection", (f, output) => {
     .catch(function () { location.href = "/login"; })
     .then(function () { return loadOverview(); })
     .then(function () { return loadDetail(); })
-    .then(function () { initNameEdit(); seedScenarios(); })
+    .then(function () { initNameEdit(); seedScenarios(); switchTab(new URLSearchParams(location.search).get("view") || "profile"); })
     .catch(function (e) { banner(e.message, "error"); });
 })();

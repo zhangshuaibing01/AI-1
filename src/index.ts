@@ -15,7 +15,7 @@ import { readSession } from "./auth";
 import { redirect, SECURITY_HEADERS } from "./http";
 import type { Env } from "./types";
 
-const PUBLIC_ASSET_PREFIXES = ["/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js", "/intel.js"];
+const PUBLIC_ASSET_PREFIXES = ["/workspace.js", "/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js", "/intel.js"];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
 function withSecurityHeaders(response: Response): Response {
@@ -23,6 +23,7 @@ function withSecurityHeaders(response: Response): Response {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(k)) headers.set(k, v);
   }
+  if (/text\/html|javascript|text\/css/.test(headers.get("content-type") || "")) headers.set("cache-control","no-store");
   return new Response(response.body, { status: response.status, headers });
 }
 
@@ -60,6 +61,18 @@ export default {
         return withSecurityHeaders(await handleMcpRequest(request, env));
       }
 
+      const legacy = pathname.match(/^\/studio\/(\d+)\.html$/);
+      if (legacy) {
+        const targets = ["/", "/#/overview", "/products", "/calendar", "/products?view=competitors",
+          "/products?view=ads", "/products?view=profit", "/products?view=inventory", "/products?view=logs",
+          "/intel#tasks", "/intel#knowledge", "/intel#assistant", "/#/integrations"];
+        return redirect(targets[Number(legacy[1])] || "/");
+      }
+      if (pathname === "/studio" || pathname === "/studio/") return redirect("/");
+      if (pathname.startsWith("/studio/")) return new Response(null,{status:410});
+      if (/^\/(index|products|product|calendar|intel|ai)\.html$/.test(pathname)) {
+        return redirect((pathname === "/index.html" ? "/" : pathname.slice(0,-5)) + url.search);
+      }
       const isPublicAsset = PUBLIC_ASSET_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "?"));
       const isPublicPage = PUBLIC_PAGES.includes(pathname);
 

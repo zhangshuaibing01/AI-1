@@ -33,7 +33,7 @@
     }
   ],
   "vars": {
-    "APP_VERSION": "0.7.2",
+    "APP_VERSION": "0.8.0",
     "APP_ENV": "production"
   },
   "triggers": {

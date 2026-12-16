@@ -198,3 +198,8 @@ npx wrangler dev --local --port 8788
 ## 领星 MCP · b0b3f9f
 
 旧生产对接记录为 connected，1 个生效账号，历史同步完成 38 次。正式站访问未获放行，未验证实时连接。沿用原服务端凭证，不迁移或导出。
+
+
+## 0.8.0 统一业务入口
+
+正式入口为 /，旧 /studio/N.html 只作跳转。原型已移至 00_PROJECT/studio-archive，禁止重新发布演示资源。
