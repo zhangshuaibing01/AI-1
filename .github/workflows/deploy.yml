@@ -44,6 +44,7 @@ jobs:
   credentials:
     name: 凭证检查
     needs: guard
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - name: 校验 Cloudflare 凭证是否存在
