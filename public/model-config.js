@@ -118,43 +118,19 @@
 
   function renderUsage() {
     var box = document.getElementById("mc-usage");
-    var u = state.usage;
-    if (!u || !u.summary) { box.textContent = "暂无用量数据"; return; }
-    var s = u.summary;
-    var html = "最近 " + esc(u.days) + " 天：请求 " + esc(s.requests == null ? "—" : s.requests) +
-      "（成功 " + esc(s.success == null ? 0 : s.success) + " / 失败 " + esc(s.error == null ? 0 : s.error) + "）" +
-      "　Token 合计 " + esc(s.total_tokens == null ? "—" : s.total_tokens) +
-      "　费用 " + esc(s.cost_amount == null ? "unknown（未配置单价或供应商未返回 token）" : s.cost_amount + " " + (s.currency || "")) +
-      "　费用口径：" + esc(s.cost_status || "unknown");
-    if (u.recent && u.recent.length) {
-      html += '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>时间</th><th>模型</th><th>来源</th><th>状态</th><th>Token</th><th>耗时</th><th>费用</th><th>错误码</th></tr></thead><tbody>';
-      u.recent.slice(0, 20).forEach(function (r) {
-        html += "<tr><td>" + fmt(r.created_at) + "</td><td>" + esc(r.model) + "</td><td>" + esc(r.source) + "</td><td>" + esc(r.status) +
-          "</td><td>" + (r.total_tokens == null ? "—" : esc(r.total_tokens)) + "</td><td>" + (r.duration_ms == null ? "—" : esc(r.duration_ms) + " ms") +
-          "</td><td>" + (r.cost_status === "estimated" || r.cost_status === "actual" ? esc(r.cost_amount) + " " + esc(r.currency || "") : esc(r.cost_status)) +
-          '</td><td class="mono">' + esc(r.error_code || "—") + "</td></tr>";
-      });
-      html += "</tbody></table></div>";
-    }
-    box.innerHTML = html;
+    if (box) box.innerHTML = '<a href="/intel#assistant/budget">前往第11页「费用与预算」查看用量与预算</a>';
   }
 
   function renderAudit() {
     var box = document.getElementById("mc-audit");
-    var a = state.audit;
-    if (!a) { box.textContent = "—"; return; }
-    box.innerHTML = "未映射店铺：" + esc((a.unmapped_stores || []).length) +
-      "　未映射连接：" + esc((a.unmapped_integrations || []).length) +
-      "　已授权绑定：" + esc((a.bindings || []).length) +
-      "<br>说明：" + esc(a.note || "");
+    if (box) box.innerHTML = '<a href="/#/integrations?section=customers">查看第12页「客户与店铺」完整审计</a>';
   }
 
   function loadAll() {
     return Promise.all([
       api("/api/models/meta").then(function (d) { state.meta = d; }),
       api("/api/models/configs").then(function (d) { state.configs = d.configs || []; }),
-      api("/api/models/usage?days=7").then(function (d) { state.usage = d; }).catch(function () { state.usage = null; }),
-      api("/api/models/identity/audit").then(function (d) { state.audit = d; }).catch(function () { state.audit = null; })
+      Promise.resolve(null), Promise.resolve(null)
     ]).then(function () { renderStatus(); renderList(); renderUsage(); renderAudit(); });
   }
 

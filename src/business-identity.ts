@@ -297,6 +297,78 @@ export async function listEntityBindings(db: D1Like, entityId: string): Promise<
   return res.results ?? [];
 }
 
+
+export type StoreScopeResolution =
+  | { ok: true; entity_id: string; integration_key: string; store_id: string; marketplace: string }
+  | { ok: false; status: "unauthorized" | "identity_conflict" | "incomplete"; code: string; message: string };
+
+async function listStoreBindingsByScope(db: D1Like, integrationKey: string, storeId: string): Promise<StoreBinding[]> {
+  const res = await db
+    .prepare(
+      `SELECT b.entity_id, e.status AS entity_status, b.integration_key, b.store_id, b.marketplace, b.status,
+              i.enabled AS connection_enabled, i.status AS connection_status
+         FROM business_entity_stores b
+         JOIN business_entities e ON e.id = b.entity_id
+         LEFT JOIN integrations i ON i.key = b.integration_key
+        WHERE b.integration_key = ? AND b.store_id = ?`
+    )
+    .bind(integrationKey, storeId)
+    .all<StoreBinding>();
+  return res.results ?? [];
+}
+
+/**
+ * 服务端按连接+店铺解析授权业务主体：
+ *  - 无映射：未授权；
+ *  - 唯一有效映射：自动建立上下文（可缺省 entity_id）；
+ *  - 多个有效映射且未指定 entity_id：identity_conflict，禁止默认取第一项；
+ *  - 连接缺失/系统表缺失：fail-closed。
+ */
+export async function resolveStoreScope(
+  db: D1Like,
+  request: { entity_id?: string | null; integration_key?: string | null; store_id?: string | null; marketplace?: string | null }
+): Promise<StoreScopeResolution> {
+  const integrationKey = norm(request.integration_key);
+  const storeId = norm(request.store_id);
+  const requestedEntity = norm(request.entity_id);
+  if (!integrationKey || !storeId) {
+    return { ok: false, status: "incomplete", code: "CONNECTION_REQUIRED", message: "缺少连接或店铺标识，禁止默认使用未经确认的连接/店铺" };
+  }
+  let bindings: StoreBinding[];
+  try {
+    bindings = await listStoreBindingsByScope(db, integrationKey, storeId);
+  } catch (e) {
+    return { ok: false, status: "incomplete", code: "AUTH_SCHEMA_MISSING", message: "业务主体授权表尚未初始化或不可用，已拒绝访问" };
+  }
+  if (!bindings.length) {
+    return { ok: false, status: "unauthorized", code: "UNMAPPED_BUSINESS_ENTITY", message: "该店铺未映射业务主体（客户），未授权" };
+  }
+  const entities = Array.from(new Set(bindings.map((b) => norm(b.entity_id)).filter(Boolean)));
+  if (!requestedEntity && entities.length > 1) {
+    return { ok: false, status: "identity_conflict", code: "BUSINESS_ENTITY_CONFLICT", message: "该店铺关联多个业务主体，请明确选择合法业务主体" };
+  }
+  const entityId = requestedEntity || entities[0];
+  const evaluated = evaluateStoreAuthorization(bindings, {
+    entity_id: entityId,
+    integration_key: integrationKey,
+    store_id: storeId,
+    marketplace: request.marketplace || null
+  });
+  if (!evaluated.allowed) {
+    if (evaluated.code === "CONNECTION_DISABLED") {
+      return { ok: false, status: "incomplete", code: evaluated.code, message: evaluated.message };
+    }
+    return { ok: false, status: "unauthorized", code: evaluated.code, message: evaluated.message };
+  }
+  return {
+    ok: true,
+    entity_id: entityId,
+    integration_key: integrationKey,
+    store_id: storeId,
+    marketplace: upper(evaluated.binding.marketplace || request.marketplace)
+  };
+}
+
 export async function authorizeStoreAccess(
   db: D1Like,
   request: StoreAccessRequest

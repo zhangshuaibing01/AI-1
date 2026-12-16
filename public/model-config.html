@@ -24,14 +24,15 @@
   .mc-meta b { color:#26334d; font-weight:600; }
   .modal-mask[hidden] { display:none; }
 </style>
+  <link rel="stylesheet" href="/page-shell.css" />
 </head>
 <body class="workspace">
 <div class="mc-wrap">
   <div class="mc-top">
     <div><b>内置模型（官方 API）配置中心</b><div class="mc-meta">独立于外部 AI 账号接入：AI-1 通过你配置的官方 HTTPS 模型 API 调用内置模型助手。密钥加密存储、仅显示掩码。</div></div>
     <div>
-      <a class="btn btn-ghost btn-sm" href="/intel#assistant">内置模型助手</a>
-      <a class="btn btn-ghost btn-sm" href="/ai">AI 账号与权限</a>
+      <a class="btn btn-ghost btn-sm" href="/intel#assistant">第11页 AI对话</a>
+      <a class="btn btn-ghost btn-sm" href="/ai">第11页 AI接入管理</a>
       <a class="btn btn-ghost btn-sm" href="/#/overview">返回控制台</a>
     </div>
   </div>
@@ -48,15 +49,15 @@
   </div>
 
   <div class="card mc-card">
-    <h3>用量与预算</h3>
-    <div class="mc-meta">费用记录独立于外部 AI 平台费用；未配置预算/单价时不发起模型请求；`unknown` 表示供应商未返回 token 或未配置单价。</div>
-    <div id="mc-usage" class="mc-meta" style="margin-top:8px">加载中…</div>
+    <h3>费用与预算</h3>
+    <div class="mc-meta">预算参数属于上方模型连接对象；用量统计与费用预算统一归口第11页，本页不重复展示。</div>
+    <div id="mc-usage" class="mc-meta" style="margin-top:8px"><a href="/intel#assistant/budget">前往第11页「费用与预算」查看</a></div>
   </div>
 
   <div class="card mc-card">
-    <h3>未映射店铺审计（只读）</h3>
-    <div class="mc-meta">只读检查业务主体授权关系，不会自动把未映射店铺归入任何默认客户。</div>
-    <div id="mc-audit" class="mc-meta" style="margin-top:8px">加载中…</div>
+    <h3>客户与店铺授权</h3>
+    <div class="mc-meta">客户/业务主体与店铺授权审计统一归口第12页「客户与店铺」，本页不重复展示。</div>
+    <div id="mc-audit" class="mc-meta" style="margin-top:8px"><a href="/#/integrations?section=customers">查看第12页「客户与店铺」完整审计</a></div>
   </div>
 </div>
 
@@ -103,6 +104,9 @@
   </div>
 </div>
 
+<script src="/page-shell.js"></script>
+<script src="/product-catalog.js" type="module"></script>
+<script src="/page-workspaces.js" type="module"></script>
 <script src="/model-config.js"></script>
 </body>
 </html>

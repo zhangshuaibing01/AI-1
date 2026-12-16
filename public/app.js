@@ -116,9 +116,12 @@
 
   function parseRoute() {
     var hash = location.hash.replace(/^#\/?/, "");
-    var parts = hash.split("/").filter(Boolean);
-    if (!parts.length) return { name: "overview" };
-    return { name: parts[0], param: parts[1] };
+    var qi = hash.indexOf("?");
+    var queryStr = qi >= 0 ? hash.slice(qi + 1) : "";
+    var pathPart = qi >= 0 ? hash.slice(0, qi) : hash;
+    var parts = pathPart.split("/").filter(Boolean);
+    if (!parts.length) return { name: "overview", query: new URLSearchParams(queryStr) };
+    return { name: parts[0], param: parts[1], query: new URLSearchParams(queryStr) };
   }
 
   function setActiveNav(name) {
@@ -144,11 +147,17 @@
     document.getElementById("bg-mask").classList.remove("show");
 
     if (r.name === "overview") return renderOverview();
-    if (r.name === "integrations") return r.param ? renderIntegrationDetail(r.param) : renderIntegrations();
-    if (r.name === "workflows") return renderWorkflows();
-    if (r.name === "agents") return renderAgents();
+    if (r.name === "integrations") {
+      if (r.param) return renderIntegrationDetail(r.param);
+      var sec = (r.query && r.query.get("section")) || "software";
+      if (sec !== "software" && window.AI1IntegrationsSections && window.AI1IntegrationsSections.render(sec, view)) return;
+      return renderIntegrations();
+    }
+    // 历史链接兼容：自动化工作流归第09页任务配置区；AI模型与智能体归第11页 AI能力配置。
+    if (r.name === "workflows") { location.replace("/intel#workflows"); return; }
+    if (r.name === "agents") { location.replace("/intel#assistant/capability"); return; }
     if (r.name === "logs") return renderLogs();
-    if (r.name === "settings") return renderSettings();
+    if (r.name === "settings") return renderSettings(r.query && r.query.get("section") === "security" ? "security" : "settings");
     return renderOverview();
   }
 
@@ -518,79 +527,84 @@
 
   /* -------------------- 系统设置 -------------------- */
 
-  function renderSettings() {
+  function renderSettings(mode) {
+    var securityOnly = mode === "security";
     api("/api/settings").then(function (data) {
-      var html = '<div class="card" style="margin-bottom:14px"><h3>系统信息</h3><table><tbody>';
-      html += row2("项目名称", esc(data.app.name));
-      html += row2("版本", esc(data.app.version));
-      html += row2("运行环境", esc(data.app.env));
-      html += row2("凭证加密", esc(data.security.credential_encryption));
-      html += row2("会话有效期", data.security.session_ttl_hours + " 小时（最长 " + data.security.session_max_lifetime_hours + " 小时）");
-      html += row2("密码派生", "PBKDF2-SHA256 / " + data.security.pbkdf2_iterations + " 次迭代");
-      html += "</tbody></table></div>";
-
-      html += '<div class="card" style="margin-bottom:14px"><h3>修改管理员密码</h3>' +
-        '<form id="pwd-form">' +
-        '<div class="field"><label>当前密码</label><input id="pwd-cur" type="password" autocomplete="current-password" /></div>' +
-        '<div class="field"><label>新密码（不少于 ' + data.security.password_min_length + ' 位，需含字母与数字）</label><input id="pwd-new" type="password" autocomplete="new-password" /></div>' +
-        '<div class="field"><label>确认新密码</label><input id="pwd-new2" type="password" autocomplete="new-password" /></div>' +
-        '<button class="btn" type="submit">更新密码</button>' +
-        '<div class="hint">密码更新后所有会话立即失效，需要使用新密码重新登录。</div>' +
-        "</form></div>";
-
-      html += '<div class="card" style="margin-bottom:14px"><h3>会话管理</h3>';
-      html += '<div style="padding:6px 0">';
-      var sessions = data.sessions || [];
-      if (!sessions.length) html += '<div class="empty">暂无活动会话</div>';
-      else {
-        html += "<table><thead><tr><th>设备</th><th>最近活动</th><th>到期</th><th>操作</th></tr></thead><tbody>";
-        sessions.forEach(function (s) {
-          html += "<tr><td>" + (s.current ? "<strong>当前会话</strong><br>" : "") + '<span class="hint">' + esc((s.user_agent || "未知设备").slice(0, 60)) + "</span></td><td>" +
-            fmtTime(s.last_seen_at) + "</td><td>" + fmtTime(s.expires_at) + "</td><td>" +
-            (s.current ? "—" : '<button class="btn btn-ghost btn-sm" data-revoke="' + s.id + '">注销</button>') + "</td></tr>";
-        });
-        html += "</tbody></table>";
+      var html = "";
+      if (!securityOnly) {
+        html += '<div class="card" style="margin-bottom:14px"><h3>系统设置</h3><table><tbody>';
+        html += row2("项目名称", esc(data.app.name));
+        html += row2("版本", esc(data.app.version));
+        html += row2("运行环境", esc(data.app.env));
+        html += row2("会话有效期", data.security.session_ttl_hours + " 小时（最长 " + data.security.session_max_lifetime_hours + " 小时）");
+        html += "</tbody></table></div>";
+        html += '<div class="card"><h3>非敏感配置导出</h3><p class="muted">导出对接模块的公开配置，不包含任何凭证与日志。</p>' +
+          '<button class="btn btn-ghost" id="btn-export" type="button">下载 JSON</button></div>';
+      } else {
+        html += '<div class="card" style="margin-bottom:14px"><h3>系统登录账号与安全</h3><table><tbody>';
+        html += row2("管理员账号", "admin（会话登录）");
+        html += row2("凭证加密", esc(data.security.credential_encryption));
+        html += row2("会话有效期", data.security.session_ttl_hours + " 小时（最长 " + data.security.session_max_lifetime_hours + " 小时）");
+        html += row2("密码派生", "PBKDF2-SHA256 / " + data.security.pbkdf2_iterations + " 次迭代");
+        html += "</tbody></table></div>";
+        html += '<div class="card" style="margin-bottom:14px"><h3>修改管理员密码</h3>' +
+          '<form id="pwd-form">' +
+          '<div class="field"><label>当前密码</label><input id="pwd-cur" type="password" autocomplete="current-password" /></div>' +
+          '<div class="field"><label>新密码（不少于 ' + data.security.password_min_length + ' 位，需含字母与数字）</label><input id="pwd-new" type="password" autocomplete="new-password" /></div>' +
+          '<div class="field"><label>确认新密码</label><input id="pwd-new2" type="password" autocomplete="new-password" /></div>' +
+          '<button class="btn" type="submit">更新密码</button>' +
+          '<div class="hint">密码更新后所有会话立即失效，需要使用新密码重新登录。</div>' +
+          "</form></div>";
+        html += '<div class="card" style="margin-bottom:14px"><h3>会话管理</h3><div style="padding:6px 0">';
+        var sessions = data.sessions || [];
+        if (!sessions.length) html += '<div class="empty">暂无活动会话</div>';
+        else {
+          html += "<table><thead><tr><th>设备</th><th>最近活动</th><th>到期</th><th>操作</th></tr></thead><tbody>";
+          sessions.forEach(function (s) {
+            html += "<tr><td>" + (s.current ? "<strong>当前会话</strong><br>" : "") + '<span class="hint">' + esc((s.user_agent || "未知设备").slice(0, 60)) + "</span></td><td>" +
+              fmtTime(s.last_seen_at) + "</td><td>" + fmtTime(s.expires_at) + "</td><td>" +
+              (s.current ? "—" : '<button class="btn btn-ghost btn-sm" data-revoke="' + s.id + '">注销</button>') + "</td></tr>";
+          });
+          html += "</tbody></table>";
+        }
+        html += "</div></div>";
       }
-      html += "</div></div>";
-
-      html += '<div class="card"><h3>非敏感配置导出</h3><p class="muted">导出对接模块的公开配置，不包含任何凭证与日志。</p>' +
-        '<button class="btn btn-ghost" id="btn-export" type="button">下载 JSON</button></div>';
-
       view.innerHTML = html;
 
-      document.getElementById("pwd-form").addEventListener("submit", function (event) {
-        event.preventDefault();
-        var cur = document.getElementById("pwd-cur").value;
-        var np = document.getElementById("pwd-new").value;
-        var np2 = document.getElementById("pwd-new2").value;
-        if (np !== np2) { toast("两次输入的新密码不一致", true); return; }
-        api("/api/auth/change-password", { method: "POST", body: { current_password: cur, new_password: np } })
-          .then(function () {
-            toast("密码已更新，请重新登录");
-            setTimeout(function () { location.replace("/login"); }, 1200);
-          })
-          .catch(function (err) { toast(err.message, true); });
-      });
-
-      Array.prototype.forEach.call(view.querySelectorAll("[data-revoke]"), function (btn) {
-        btn.addEventListener("click", function () {
-          api("/api/sessions/" + btn.getAttribute("data-revoke"), { method: "DELETE" })
-            .then(function () { toast("会话已注销"); renderSettings(); })
+      if (securityOnly) {
+        document.getElementById("pwd-form").addEventListener("submit", function (event) {
+          event.preventDefault();
+          var cur = document.getElementById("pwd-cur").value;
+          var np = document.getElementById("pwd-new").value;
+          var np2 = document.getElementById("pwd-new2").value;
+          if (np !== np2) { toast("两次输入的新密码不一致", true); return; }
+          api("/api/auth/change-password", { method: "POST", body: { current_password: cur, new_password: np } })
+            .then(function () {
+              toast("密码已更新，请重新登录");
+              setTimeout(function () { location.replace("/login"); }, 1200);
+            })
             .catch(function (err) { toast(err.message, true); });
         });
-      });
-
-      document.getElementById("btn-export").addEventListener("click", function () {
-        api("/api/settings/export").then(function (res) {
-          var blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
-          var a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = "ai-1-config-export.json";
-          a.click();
-          URL.revokeObjectURL(a.href);
-          toast("已导出");
-        }).catch(function (err) { toast(err.message, true); });
-      });
+        Array.prototype.forEach.call(view.querySelectorAll("[data-revoke]"), function (btn) {
+          btn.addEventListener("click", function () {
+            api("/api/sessions/" + btn.getAttribute("data-revoke"), { method: "DELETE" })
+              .then(function () { toast("会话已注销"); renderSettings("security"); })
+              .catch(function (err) { toast(err.message, true); });
+          });
+        });
+      } else {
+        document.getElementById("btn-export").addEventListener("click", function () {
+          api("/api/settings/export").then(function (res) {
+            var blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
+            var a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = "ai-1-config-export.json";
+            a.click();
+            URL.revokeObjectURL(a.href);
+            toast("已导出");
+          }).catch(function (err) { toast(err.message, true); });
+        });
+      }
     }).catch(function (err) {
       view.innerHTML = '<div class="card"><div class="empty">加载失败：' + esc(err.message) + "</div></div>";
     });

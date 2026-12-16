@@ -29,16 +29,43 @@
   function setv(id,v){var e=document.getElementById(id);if(e)e.value=v==null?"":v;}
   function opts(list,sel){return list.map(function(x){return '<option value="'+esc(x[0])+'"'+(x[0]===sel?" selected":"")+">"+esc(x[1])+"</option>";}).join("");}
 
-  function switchTab(name){
-    state.tab=name;
-    if (location.hash !== "#"+name) history.replaceState(null,"","#"+name);
+  var SECTION_MAP = {
+    "": "09-queue", "tasks": "09-queue", "tasks/config": "09-task-config", "workflows": "09-task-config",
+    "inspections": "09-inspections", "strategy": "09-strategy", "exceptions": "09-exceptions", "runs": "09-runs",
+    "knowledge": "10-knowledge", "knowledge/rules": "10-rules", "knowledge/organize": "10-organize",
+    "knowledge/review": "10-review", "knowledge/calls": "10-calls",
+    "assistant": "11-chat", "assistant/capability": "11-capability", "assistant/strategy": "11-strategy",
+    "assistant/budget": "11-budget", "assistant/logs": "11-logs"
+  };
+  function resolveSection() {
+    var raw = (location.hash || "").replace(/^#/, "").split("?")[0] || "";
+    if (SECTION_MAP[raw]) return SECTION_MAP[raw];
+    if (raw.indexOf("knowledge") === 0) return "10-knowledge";
+    if (raw.indexOf("assistant") === 0) return "11-chat";
+    return "09-queue";
+  }
+  function showSection(key) {
+    state.section = key;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-intel-section]"), function (p) {
+      p.classList.toggle("active", p.dataset.intelSection === key);
+    });
     window.dispatchEvent(new Event("workspacechange"));
-    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"),function(b){b.classList.toggle("active",b.dataset.tab===name);});
-    Array.prototype.forEach.call(document.querySelectorAll(".pane"),function(p){p.classList.toggle("active",p.id==="pane-"+name);});
-    if(name==="tasks"){loadTasks();loadRuns();}
-    if(name==="inspections"){loadInspections();loadFindings();loadSources();}
-    if(name==="assistant"){loadPlans();loadSessions();}
-    if(name==="knowledge"){loadDocs();loadRules();loadConflicts();}
+    if (key === "09-queue") loadQueue();
+    if (key === "09-task-config") { loadTasks(); loadWorkflowsSummary(); }
+    if (key === "09-inspections") loadInspections();
+    if (key === "09-strategy") renderAiStrategyGap();
+    if (key === "09-exceptions") loadFindings();
+    if (key === "09-runs") loadRuns();
+    if (key === "10-knowledge") loadDocs();
+    if (key === "10-rules") { loadRules(); loadConflicts(); }
+    if (key === "10-organize") loadOrganize();
+    if (key === "10-review") loadReview();
+    if (key === "10-calls") renderKnowledgeCallsGap();
+    if (key === "11-chat") { loadPlans(); loadSessions(); }
+    if (key === "11-capability") loadCapability();
+    if (key === "11-strategy") loadAssistantStrategy();
+    if (key === "11-budget") loadBudget();
+    if (key === "11-logs") loadCallLogs();
   }
 
   /* ---------------- 任务中心 ---------------- */
@@ -108,8 +135,14 @@
     api("/api/intel/findings?limit=60").then(function(d){
       state.findings=d.findings||[];
       var tb=document.querySelector("#finding-table tbody");
-      tb.innerHTML=state.findings.length?state.findings.map(function(f){var rs=RESULTS[f.result]||[f.result,"mute"];var ad=f.actual_data?JSON.stringify(f.actual_data):"—";return "<tr><td>"+dt(f.checked_at)+"</td><td>"+esc(f.item_name||f.item_id)+"</td><td>"+esc(f.product_name||f.product_id||f.store_id||"—")+"</td><td>"+tag(rs[0],rs[1])+"</td><td class=\"muted\">"+esc(ad).slice(0,160)+"</td><td>"+esc(f.reason||"")+(f.suggestion?"<div class=\"muted\">"+esc(f.suggestion)+"</div>":"")+"</td></tr>";}).join(""):'<tr><td colspan="6" class="muted">暂无巡检结果</td></tr>';
-    }).catch(function(){});
+      if (tb) tb.innerHTML=state.findings.length?state.findings.map(function(f){var rs=RESULTS[f.result]||[f.result,"mute"];var ad=f.actual_data?JSON.stringify(f.actual_data):"—";return "<tr><td>"+dt(f.checked_at)+"</td><td>"+esc(f.item_name||f.item_id)+"</td><td>"+esc(f.product_name||f.product_id||f.store_id||"—")+"</td><td>"+tag(rs[0],rs[1])+"</td><td class=\"muted\">"+esc(ad).slice(0,160)+"</td><td>"+esc(f.reason||"")+(f.suggestion?"<div class=\"muted\">"+esc(f.suggestion)+"</div>":"")+"</td></tr>";}).join(""):'<tr><td colspan="6" class="muted">暂无巡检结果</td></tr>';
+      var sbox=document.getElementById("exception-stats");
+      if (sbox) {
+        var counts={critical:0,warning:0,insufficient:0,normal:0,pending:0};
+        state.findings.forEach(function(f){ if (counts[f.result] != null) counts[f.result]++; });
+        sbox.innerHTML=[["严重异常",counts.critical],["预警",counts.warning],["数据不足",counts.insufficient],["正常",counts.normal],["待接入/待处理",counts.pending]].map(function(x){return '<div class="stat"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>';}).join("");
+      }
+    }).catch(function(e){ if (document.getElementById("exception-stats")) banner(e.message,"error"); });
   }
   function inspModal(x){
     x=x||{};
@@ -394,28 +427,157 @@
     });
   }
 
+  /* ---------------- 09–11 分区专用工作区 ---------------- */
+  function loadQueue(){
+    Promise.all([api("/api/intel/tasks"), api("/api/intel/task-runs?limit=40")]).then(function(res){
+      var tasks=res[0].tasks||[], runs=res[1].runs||[];
+      var queued=tasks.filter(function(x){return x.status==="pending"||x.status==="running"||x.status==="paused"||x.enabled;});
+      var running=queued.filter(function(x){return x.status==="running";}).length;
+      var pending=queued.filter(function(x){return x.status==="pending";}).length;
+      var paused=queued.filter(function(x){return x.status==="paused"||!x.enabled;}).length;
+      var failedRuns=runs.filter(function(r){return r.status==="failed";}).length;
+      document.getElementById("queue-stats").innerHTML=[["队列任务",queued.length],["待执行",pending],["执行中",running],["暂停/停用",paused],["近期失败",failedRuns]].map(function(x){return '<div class="stat"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>';}).join("");
+      var tb=document.querySelector("#queue-table tbody");
+      tb.innerHTML=queued.length?queued.map(function(x){
+        var st=STATUS[x.status]||[x.status,"mute"];
+        return "<tr><td><b>"+esc(x.name)+"</b><div class=\"muted\">"+esc(x.id||"")+"</div></td><td>"+esc((TASK_TYPES.filter(function(y){return y[0]===x.task_type;})[0]||[x.task_type,x.task_type])[1])+"</td><td>"+esc(({schedule:"定时",manual:"手动",hybrid:"混合"})[x.trigger_mode]||x.trigger_mode||"手动")+"</td><td>"+tag(st[0],st[1])+"</td><td>"+dt(x.next_run_at)+"</td><td><button class=\"btn btn-ghost btn-sm\" data-qrun=\""+esc(x.id)+"\">执行</button></td></tr>";
+      }).join(""):'<tr><td colspan="6" class="muted">当前队列为空</td></tr>';
+      tb.querySelectorAll("[data-qrun]").forEach(function(b){b.onclick=function(){runTask(b.dataset.qrun);};});
+    }).catch(function(e){banner(e.message,"error");});
+  }
+  function loadWorkflowsSummary(){
+    var box=document.getElementById("workflows-summary");
+    if (!box) return;
+    api("/api/workflows").then(function(d){
+      box.innerHTML="定义 "+(d.total_definitions||0)+" 个 · 累计运行 "+(d.total_runs||0)+" 次 · 引擎 "+(d.engine_ready?"已就绪":"未启用")+"<br>"+esc(d.message||"");
+    }).catch(function(e){ box.textContent="加载失败："+e.message; });
+  }
+  function renderAiStrategyGap(){
+    var box=document.getElementById("ai-strategy-gap");
+    if (!box) return;
+    box.innerHTML='<h3>AI处理策略（未实现真实缺口）</h3>'+
+      '<p class="muted">状态：not_connected / defined。当前没有独立的 AI 处理策略配置表与 API，无法在此保存阈值、自动处置动作或审批策略；不伪造配置项、不跳转到其他页面冒充完成。</p>'+
+      '<div class="gap-code">planned: ai_processing_strategies · API not implemented</div>'+
+      '<p class="muted" style="margin-top:8px">当前系统真实执行依据来自「任务配置」（任务类型/调度）与「巡检配置」（阈值/规则）；它们各自在对应分区维护。</p>';
+  }
+  function renderKnowledgeCallsGap(){
+    var box=document.getElementById("knowledge-calls-gap");
+    if (!box) return;
+    box.innerHTML='<h3>知识调用记录（未实现真实缺口）</h3>'+
+      '<p class="muted">状态：not_connected / defined。知识检索/引用调用尚未建立独立流水表与查询 API，无法展示调用记录；不伪造记录，也不以其他页面内容代替。</p>'+
+      '<div class="gap-code">planned: knowledge_call_logs · API not implemented</div>';
+  }
+  function loadOrganize(){
+    var tb=document.querySelector("#organize-table tbody");
+    if (!tb) return;
+    Promise.all([api("/api/intel/knowledge?status=draft"),api("/api/intel/knowledge?status=pending")]).then(function(res){
+      var rows=(res[0].documents||[]).concat(res[1].documents||[]);
+      tb.innerHTML=rows.length?rows.map(function(x){return "<tr><td><b>"+esc(x.title)+"</b></td><td>"+esc(CATS[x.category]||x.category)+"</td><td>"+tag(KSTATUS[x.status]||x.status,"mute")+"</td><td>v"+esc(x.version)+"</td><td>"+dt(x.updated_at)+"</td></tr>";}).join(""):'<tr><td colspan="5" class="muted">暂无草稿或待审核文档；AI 自动整理接口尚未实现</td></tr>';
+    }).catch(function(e){ tb.innerHTML='<tr><td colspan="5" class="muted">加载失败：'+esc(e.message)+"</td></tr>"; });
+  }
+  function loadReview(){
+    var tb=document.querySelector("#review-table tbody");
+    if (!tb) return;
+    api("/api/intel/knowledge").then(function(d){
+      var rows=d.documents||[];
+      tb.innerHTML=rows.length?rows.map(function(x){return "<tr><td><b>"+esc(x.title)+"</b></td><td>"+tag(KSTATUS[x.status]||x.status,x.status==="published"?"ok":"mute")+"</td><td>v"+esc(x.version)+"</td><td>"+dt(x.published_at)+"</td><td>"+dt(x.updated_at)+"</td><td><button class=\"btn btn-ghost btn-sm\" data-review-ver=\""+esc(x.id)+"\">查看版本</button>"+(x.status!=="published"?" <button class=\"btn btn-ghost btn-sm\" data-review-pub=\""+esc(x.id)+"\">发布</button>":"")+"</td></tr>";}).join(""):'<tr><td colspan="6" class="muted">暂无知识文档</td></tr>';
+      tb.querySelectorAll("[data-review-ver]").forEach(function(b){b.onclick=function(){api("/api/intel/knowledge/"+b.dataset.reviewVer).then(function(d){var doc=d.document||{};var vs=doc.versions||[];openModal("版本历史 · "+(doc.title||""),'<div class="table-wrap"><table class="table"><thead><tr><th>版本</th><th>状态</th><th>变更说明</th><th>时间</th></tr></thead><tbody>'+vs.map(function(v){return "<tr><td>v"+esc(v.version)+"</td><td>"+esc(v.status)+"</td><td>"+esc(v.change_note||"—")+"</td><td>"+dt(v.created_at)+"</td></tr>";}).join("")+"</tbody></table></div>",null);});};});
+      tb.querySelectorAll("[data-review-pub]").forEach(function(b){b.onclick=function(){api("/api/intel/knowledge/"+b.dataset.reviewPub+"/publish",{method:"POST",body:{}}).then(function(){banner("已发布，AI 检索将使用该版本");loadReview();}).catch(function(e){banner(e.message,"error");});};});
+    }).catch(function(e){ tb.innerHTML='<tr><td colspan="6" class="muted">加载失败：'+esc(e.message)+"</td></tr>"; });
+  }
+  function configStatusLabel(c){
+    if (c.status==="connected" && c.enabled) return tag("可用 / 已启用","ok");
+    if (c.status==="connected") return tag("已验证未启用","warn");
+    if (c.status==="pending_verify") return tag("待验证","warn");
+    return tag(c.status||"未配置","bad");
+  }
+  function loadCapability(){
+    var box=document.getElementById("capability-root");
+    if (!box) return;
+    Promise.all([api("/api/models/status"),api("/api/models/configs")]).then(function(res){
+      var st=res[0]||{}, cfgs=res[1].configs||[];
+      var builtin=st.builtin_model||{}; var rule=st.rule_assistant||{};
+      var html='<div class="stats">'+
+        '<div class="stat"><b>'+esc(({ok:"可用",model_unconfigured:"未配置",model_connection_failed:"连接失败",model_service_unavailable:"服务不可用"})[builtin.state]||builtin.state||"未知")+'</b><span>内置模型助手状态</span></div>'+
+        '<div class="stat"><b>'+esc(({ok:"可用"})[rule.state]||rule.state||"未知")+'</b><span>规则助手状态</span></div>'+
+        '<div class="stat"><b>'+cfgs.length+'</b><span>模型连接对象</span></div>'+
+        '<div class="stat"><b>'+cfgs.filter(function(c){return c.status==="connected"&&c.enabled;}).length+'</b><span>可用模型连接</span></div></div>';
+      html+='<div class="table-wrap"><table class="table"><thead><tr><th>连接对象</th><th>供应商 / 协议</th><th>模型 ID</th><th>能力状态</th><th>默认</th><th>操作</th></tr></thead><tbody>'+
+        (cfgs.length?cfgs.map(function(c){return "<tr><td><b>"+esc(c.name)+"</b></td><td>"+esc(c.provider_label||c.provider)+" / "+esc(c.protocol)+"</td><td>"+esc(c.model)+"</td><td>"+configStatusLabel(c)+"</td><td>"+(c.is_default?"是":"否")+"</td><td><a class=\"btn btn-ghost btn-sm\" href=\"/model-config.html\">去第12页设置</a></td></tr>";}).join(""):'<tr><td colspan="6" class="muted">尚未配置模型连接对象；请前往第12页模型配置完成供应商、API 地址、API Key、模型ID与连接测试。</td></tr>')+
+        '</tbody></table></div>';
+      box.innerHTML=html;
+    }).catch(function(e){ box.innerHTML='<div class="gap-panel">加载失败：'+esc(e.message)+"</div>"; });
+  }
+  function loadAssistantStrategy(){
+    var box=document.getElementById("assistant-strategy-root");
+    if (!box) return;
+    api("/api/models/configs").then(function(d){
+      var cfgs=d.configs||[];
+      var html='<div class="table-wrap"><table class="table"><thead><tr><th>连接对象</th><th>超时</th><th>输出上限</th><th>并发上限</th><th>每日请求上限</th><th>状态</th><th>设置入口</th></tr></thead><tbody>'+
+        (cfgs.length?cfgs.map(function(c){return "<tr><td><b>"+esc(c.name)+"</b><div class=\"muted\">"+esc(c.model)+"</div></td><td>"+esc(c.timeout_ms)+" ms</td><td>"+esc(c.max_output_tokens)+" tokens</td><td>"+esc(c.max_concurrency)+"</td><td>"+(c.max_requests_per_day==null?"未配置":esc(c.max_requests_per_day))+"</td><td>"+configStatusLabel(c)+"</td><td><a class=\"btn btn-ghost btn-sm\" href=\"/model-config.html\">去第12页设置</a></td></tr>";}).join(""):'<tr><td colspan="7" class="muted">暂无模型连接对象可引用</td></tr>')+
+        '</tbody></table></div>';
+      html+='<div class="gap-panel" style="margin-top:10px"><b>真实缺口（planned）：</b>按业务场景的独立策略分配表、重试策略与人工审批策略 API 尚未实现；当前只读取第 12 页模型连接对象已有的超时、输出上限、并发与请求上限参数，不伪造执行策略。</div>';
+      box.innerHTML=html;
+    }).catch(function(e){ box.innerHTML='<div class="gap-panel">加载失败：'+esc(e.message)+"</div>"; });
+  }
+  function loadBudget(){
+    var box=document.getElementById("budget-root");
+    if (!box) return;
+    Promise.all([api("/api/models/usage?days=30"),api("/api/models/configs")]).then(function(res){
+      var u=res[0]||{}, cfgs=res[1].configs||[];
+      var s=u.summary||{}, recent=u.recent||u.records||[];
+      var byCurrency={};
+      recent.forEach(function(r){ if (r.cost_amount!=null) { var cur=r.currency||"未知"; byCurrency[cur]=(byCurrency[cur]||0)+Number(r.cost_amount||0); } });
+      var curHtml=Object.keys(byCurrency).length?Object.keys(byCurrency).map(function(k){return esc(k)+" "+byCurrency[k].toFixed(6);}).join("；"):"无可估算费用记录";
+      var html='<div class="stats">'+
+        '<div class="stat"><b>'+esc(s.requests==null?0:s.requests)+'</b><span>近30天请求</span></div>'+
+        '<div class="stat"><b>'+esc(s.succeeded==null?0:s.succeeded)+' / '+esc(s.failed==null?0:s.failed)+'</b><span>成功 / 失败</span></div>'+
+        '<div class="stat"><b>'+esc(s.total_tokens==null?0:s.total_tokens)+'</b><span>Token 合计</span></div>'+
+        '<div class="stat"><b>'+esc(s.unknown_cost_requests==null?0:s.unknown_cost_requests)+'</b><span>费用未知请求</span></div>'+
+        '<div class="stat"><b style="font-size:13px">'+curHtml+'</b><span>最近记录按币种费用（不跨币种合并）</span></div></div>';
+      html+='<h3 class="intel-section-head">模型预算配置（只读引用第12页对象）</h3><div class="table-wrap"><table class="table"><thead><tr><th>连接对象</th><th>币种</th><th>每日预算</th><th>每月预算</th><th>每日请求上限</th><th>状态</th></tr></thead><tbody>'+
+        (cfgs.length?cfgs.map(function(c){return "<tr><td><b>"+esc(c.name)+"</b><div class=\"muted\">"+esc(c.model)+"</div></td><td>"+esc(c.currency||"—")+"</td><td>"+(c.daily_budget==null?"未配置":esc(c.daily_budget))+"</td><td>"+(c.monthly_budget==null?"未配置":esc(c.monthly_budget))+"</td><td>"+(c.max_requests_per_day==null?"未配置":esc(c.max_requests_per_day))+"</td><td>"+configStatusLabel(c)+"</td></tr>";}).join(""):'<tr><td colspan="6" class="muted">暂无模型预算配置</td></tr>')+
+        '</tbody></table></div>';
+      html+='<div class="muted" style="margin-top:8px">预算与凭证管理归第 12 页模型配置；修改预算请前往 <a href="/model-config.html">第 12 页模型配置</a>。费用统计最近 50 条记录按币种分别列示，不进行跨币种直接合计。</div>';
+      box.innerHTML=html;
+    }).catch(function(e){ box.innerHTML='<div class="gap-panel">加载失败：'+esc(e.message)+"</div>"; });
+  }
+  function loadCallLogs(){
+    var box=document.getElementById("call-logs-root");
+    if (!box) return;
+    api("/api/models/usage?days=30").then(function(u){
+      var recent=(u.recent||u.records||[]);
+      var html='<div class="table-wrap"><table class="table"><thead><tr><th>时间</th><th>连接对象 / 模型</th><th>来源</th><th>状态</th><th>Prompt / Completion / Total</th><th>耗时</th><th>费用口径</th><th>错误码</th></tr></thead><tbody>'+
+        (recent.length?recent.map(function(r){return "<tr><td>"+dt(r.created_at)+"</td><td>"+esc(r.provider||"")+" / "+esc(r.model||"")+"</td><td>"+esc(r.source||"—")+"</td><td>"+tag(r.status||"—",r.status==="success"?"ok":r.status==="error"?"bad":"mute")+"</td><td>"+esc(r.prompt_tokens==null?"—":r.prompt_tokens)+" / "+esc(r.completion_tokens==null?"—":r.completion_tokens)+" / "+esc(r.total_tokens==null?"—":r.total_tokens)+"</td><td>"+(r.duration_ms==null?"—":esc(r.duration_ms)+" ms")+"</td><td>"+(r.cost_amount==null?esc(r.cost_status||"unknown"):esc(r.cost_amount)+" "+esc(r.currency||""))+"</td><td>"+esc(r.error_code||"—")+"</td></tr>";}).join(""):'<tr><td colspan="8" class="muted">最近 30 天暂无模型调用记录</td></tr>')+
+        '</tbody></table></div>';
+      html+='<div class="gap-panel" style="margin-top:10px"><b>说明：</b>此处展示内置模型调用流水（/api/models/usage）；规则助手当前没有独立调用记录表，外部 MCP 调用审计在 <a href="/ai">AI接入管理</a> 查看，不在此重复展示。</div>';
+      box.innerHTML=html;
+    }).catch(function(e){ box.innerHTML='<div class="gap-panel">加载失败：'+esc(e.message)+"</div>"; });
+  }
+
   document.addEventListener("DOMContentLoaded",function(){
     fetch("/api/session",{credentials:"same-origin"}).then(function(r){return r.json();}).then(function(d){csrf=d.csrf_token||null;}).catch(function(){});
-    document.querySelectorAll("#tabs button").forEach(function(b){b.onclick=function(){switchTab(b.dataset.tab);};});
-    document.getElementById("task-new").onclick=function(){taskModal(null);};
-    document.getElementById("insp-new").onclick=function(){inspModal(null);};
-    document.getElementById("insp-run-all").onclick=function(){var active=state.inspections.filter(function(x){return x.status==="active";});if(!active.length){banner("无可运行巡检项","error");return;}var i=0;(function next(){if(i>=active.length){banner("已执行 "+active.length+" 项巡检");loadFindings();return;}runInspection(active[i++].key);setTimeout(next,600);})();};
-    document.getElementById("a-new").onclick=newChat;
-    document.getElementById("a-clear").onclick=function(){state.chat.productId="";state.chat.productName="";chatContext();};
-    document.getElementById("a-form").onsubmit=function(ev){ev.preventDefault();sendMessage();};
-    document.getElementById("a-input").onkeydown=function(ev){if(ev.key==="Enter"&&!ev.shiftKey){ev.preventDefault();sendMessage();}};
-    document.getElementById("k-new").onclick=function(){docModal(null);};
-    document.getElementById("k-search").onclick=loadDocs;
-    document.getElementById("k-cat").onchange=loadDocs;
-    document.getElementById("k-rule-new").onclick=ruleModal;
-    document.getElementById("modal-close").onclick=closeModal;
-    document.getElementById("modal-cancel").onclick=closeModal;
-    document.getElementById("modal-save").onclick=function(){if(!state.modalSave)return;try{var p=state.modalSave();if(p&&p.catch)p.catch(function(e){banner(e.message,"error");});}catch(e){banner(e.message,"error");}};
-    function openSection(){
-      const name = location.hash.slice(1);
-      switchTab(["tasks","inspections","assistant","knowledge"].includes(name) ? name : "tasks");
-    }
-    window.addEventListener("hashchange", openSection);
-    openSection();
+    var bind=function(id,fn){var e=document.getElementById(id);if(e)e.onclick=fn;};
+    bind("task-new",function(){taskModal(null);});
+    bind("insp-new",function(){inspModal(null);});
+    bind("insp-run-all",function(){var active=state.inspections.filter(function(x){return x.status==="active";});if(!active.length){banner("无可运行巡检项","error");return;}var i=0;(function next(){if(i>=active.length){banner("已执行 "+active.length+" 项巡检");loadFindings();return;}runInspection(active[i++].key);setTimeout(next,600);})();});
+    bind("a-new",newChat);
+    bind("a-clear",function(){state.chat.productId="";state.chat.productName="";chatContext();});
+    var aform=document.getElementById("a-form"); if(aform) aform.onsubmit=function(ev){ev.preventDefault();sendMessage();};
+    var ainput=document.getElementById("a-input"); if(ainput) ainput.onkeydown=function(ev){if(ev.key==="Enter"&&!ev.shiftKey){ev.preventDefault();sendMessage();}};
+    bind("k-new",function(){docModal(null);});
+    bind("k-search",loadDocs);
+    var kcat=document.getElementById("k-cat"); if(kcat) kcat.onchange=loadDocs;
+    bind("k-rule-new",ruleModal);
+    bind("queue-refresh",loadQueue);
+    bind("exceptions-refresh",loadFindings);
+    bind("runs-refresh",loadRuns);
+    bind("review-refresh",loadReview);
+    bind("modal-close",closeModal);
+    bind("modal-cancel",closeModal);
+    bind("modal-save",function(){if(!state.modalSave)return;try{var p=state.modalSave();if(p&&p.catch)p.catch(function(e){banner(e.message,"error");});}catch(e){banner(e.message,"error");}});
+    window.addEventListener("hashchange",function(){showSection(resolveSection());});
+    window.addEventListener("workspacechange",function(){});
+    showSection(resolveSection());
   });
 })();

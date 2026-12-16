@@ -3,12 +3,14 @@ import {
   auditUnmappedStores,
   describeProductRelation,
   evaluateStoreAuthorization,
+  resolveStoreScope,
   fromCatalogRow,
   resolveProductIdentity,
   storeScopeKey,
   type ProductRecord,
   type StoreBinding
 } from "../../src/business-identity";
+import { guardStoreScope } from "../../src/scope-auth";
 import { checkBudgetPolicy, computeUsageCost, estimatePromptTokens, summarizeUsage } from "../../src/model-budget";
 
 const rows: ProductRecord[] = [
@@ -191,3 +193,64 @@ describe("model budget and usage", () => {
     expect(s.avg_duration_ms).toBe(150);
   });
 });
+
+describe("服务端 resolveStoreScope 多业务主体授权", () => {
+  const rows = [
+    { entity_id: "ent-a", entity_status: "active", integration_key: "lingxing", store_id: "2", marketplace: "UK", status: "active", connection_enabled: 1, connection_status: "connected" },
+    { entity_id: "ent-b", entity_status: "active", integration_key: "lingxing", store_id: "2", marketplace: "UK", status: "active", connection_enabled: 1, connection_status: "connected" }
+  ];
+  const dbOf = (data: unknown[] | Error) => ({
+    prepare(_sql: string) {
+      return { bind(..._args: unknown[]) { return this; }, async all() { if (data instanceof Error) throw data; return { results: data }; } };
+    }
+  }) as any;
+  it("多个有效映射且未选择主体时返回 identity_conflict，禁止默认取第一项", async () => {
+    const res = await resolveStoreScope(dbOf(rows), { integration_key: "lingxing", store_id: "2", marketplace: "UK" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) { expect(res.status).toBe("identity_conflict"); expect(res.code).toBe("BUSINESS_ENTITY_CONFLICT"); }
+  });
+  it("明确选择主体后可建立上下文，唯一映射可自动建立", async () => {
+    const chosen = await resolveStoreScope(dbOf(rows), { entity_id: "ent-b", integration_key: "lingxing", store_id: "2", marketplace: "UK" });
+    expect(chosen.ok).toBe(true);
+    if (chosen.ok) expect(chosen.entity_id).toBe("ent-b");
+    const single = await resolveStoreScope(dbOf([rows[0]]), { integration_key: "lingxing", store_id: "2", marketplace: "UK" });
+    expect(single.ok).toBe(true);
+    if (single.ok) expect(single.entity_id).toBe("ent-a");
+  });
+  it("无映射未授权、连接缺失拒绝默认连接、0012 表缺失 fail-closed", async () => {
+    const none = await resolveStoreScope(dbOf([]), { integration_key: "lingxing", store_id: "2", marketplace: "UK" });
+    expect(none.ok).toBe(false);
+    if (!none.ok) { expect(none.status).toBe("unauthorized"); expect(none.code).toBe("UNMAPPED_BUSINESS_ENTITY"); }
+    const noConn = await resolveStoreScope(dbOf(rows), { integration_key: "", store_id: "2", marketplace: "UK" });
+    expect(noConn.ok).toBe(false);
+    if (!noConn.ok) { expect(noConn.status).toBe("incomplete"); expect(noConn.code).toBe("CONNECTION_REQUIRED"); }
+    const missing = await resolveStoreScope(dbOf(new Error("no such table: business_entity_stores")), { integration_key: "lingxing", store_id: "2", marketplace: "UK" });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) { expect(missing.code).toBe("AUTH_SCHEMA_MISSING"); }
+  });
+  it("服务端守卫对冲突返回 409、对未初始化返回 503、唯一/选定映射放行", async () => {
+    const envOf = (data: unknown[] | Error) => ({
+      DB: {
+        prepare(sql: string) {
+          return {
+            bind(..._args: unknown[]) {
+              return {
+                async first() { if (sql.includes("product_stores")) return { integration_key: "lingxing", marketplace_id: "UK", country_code: "UK" }; return null; },
+                async all() { if (data instanceof Error) throw data; return { results: data }; }
+              };
+            }
+          };
+        }
+      }
+    }) as any;
+    const req = (entity?: string) => new Request("https://example.invalid/api/products?store_id=2", { headers: entity ? { "x-ai1-entity-id": entity, "x-ai1-integration-key": "lingxing", "x-ai1-marketplace": "UK" } : {} });
+    const conflict = await guardStoreScope(envOf(rows), req(), { store_id: "2" });
+    expect(conflict?.status).toBe(409);
+    const missing = await guardStoreScope(envOf(new Error("no such table")), req(), { store_id: "2" });
+    expect(missing?.status).toBe(503);
+    expect(await guardStoreScope(envOf([rows[0]]), req(), { store_id: "2" })).toBeNull();
+    const selected = await guardStoreScope(envOf(rows), req("ent-b"), { store_id: "2" });
+    expect(selected).toBeNull();
+  });
+});
+

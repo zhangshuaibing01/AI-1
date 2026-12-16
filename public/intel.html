@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>运营智能中心 · AI-1</title>
+<title>任务与巡检 · AI-1</title>
 <link rel="icon" href="/favicon.svg" />
 <link rel="stylesheet" href="/styles.css" />
 <style>
@@ -69,49 +69,109 @@
   .task-preview b{display:block;margin-bottom:4px}
   @media(max-width:900px){.ai-shell{grid-template-columns:1fr}.ai-side{position:static;order:2}.ai-side .ai-sessions{max-height:160px}.ai-main{min-height:480px}.msg-body{max-width:94%}}
   @media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}.form-grid{grid-template-columns:1fr}table.table{min-width:760px}.table-wrap{-webkit-overflow-scrolling:touch}}
+  .gap-panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+  .gap-panel h3{margin:0 0 6px;font-size:15px}
+  .gap-panel .gap-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--ink-3)}
+  .intel-section-head{font-size:15px;margin:0 0 8px}
 </style>
 </head>
 <body>
 <div class="intel-shell">
-  <div class="intel-top">
-    <div><h1>运营智能中心</h1><div class="intel-sub">任务中心 · 巡检中心 · AI 助手 · 运营知识库</div></div>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn btn-ghost btn-sm" href="/products">产品资料库</a><a class="btn btn-ghost btn-sm" href="/calendar">运营日历</a><a class="btn btn-ghost btn-sm" href="/">控制台</a></div>
-  </div>
   <div class="banner" id="banner"></div>
-  <div class="tabs" id="tabs">
-    <button data-tab="tasks" class="active">任务中心</button>
-    <button data-tab="inspections">任务巡检</button>
-    <button data-tab="assistant">AI 助手</button>
-    <button data-tab="knowledge">知识库</button>
-  </div>
+  <div class="muted" id="intel-hint" style="margin:0 0 10px">第 09–11 页功能分区由统一工作台二级导航切换；每个分区独立加载对应业务数据，未实现能力明确显示缺口。</div>
 
-  <section class="pane active" id="pane-tasks">
+  <!-- 09 执行队列 -->
+  <section class="pane" id="pane-queue" data-intel-section="09-queue">
+    <h3 class="intel-section-head">执行队列</h3>
+    <div class="stats" id="queue-stats"></div>
+    <div class="bar"><span class="muted">仅展示待执行/执行中任务，支持逐项执行；任务配置请切换到「任务配置」。</span><span class="grow"></span><button class="btn btn-ghost btn-sm" id="queue-refresh" type="button">刷新队列</button></div>
+    <div class="table-wrap"><table class="table" id="queue-table"><thead><tr><th>任务</th><th>类型</th><th>触发</th><th>状态</th><th>下次执行</th><th>操作</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 09 任务配置 -->
+  <section class="pane" id="pane-task-config" data-intel-section="09-task-config">
+    <h3 class="intel-section-head">任务配置</h3>
     <div class="stats" id="task-stats"></div>
-    <div class="bar"><button class="btn btn-sm" id="task-new">+ 新建任务</button><span class="grow"></span><span class="muted">店铺同步默认手动执行；定时任务按业务时区计算下次运行时间。</span></div>
+    <div class="bar"><button class="btn btn-sm" id="task-new" type="button">+ 新建任务</button><span class="grow"></span><span class="muted">店铺同步默认手动执行；定时任务按业务时区计算下次运行时间。</span></div>
     <div class="table-wrap"><table class="table" id="task-table"><thead><tr><th>任务</th><th>类型</th><th>触发</th><th>状态</th><th>上次 / 下次</th><th>结果</th><th>操作</th></tr></thead><tbody></tbody></table></div>
-    <h3 style="font-size:15px;margin:18px 0 8px">执行记录</h3>
+    <div class="plan-box" id="workflows-panel" style="margin-top:14px"><b>自动化工作流</b><div class="muted" id="workflows-summary">加载中…</div></div>
+  </section>
+
+  <!-- 09 巡检配置 -->
+  <section class="pane" id="pane-inspections" data-intel-section="09-inspections">
+    <h3 class="intel-section-head">巡检配置</h3>
+    <div class="bar"><button class="btn btn-sm" id="insp-new" type="button">+ 自定义巡检</button><button class="btn btn-ghost btn-sm" id="insp-run-all" type="button">执行可运行巡检</button><span class="grow"></span><span class="muted" id="insp-summary"></span></div>
+    <div class="table-wrap"><table class="table" id="insp-table"><thead><tr><th>巡检项</th><th>分类</th><th>数据源</th><th>状态</th><th>风险</th><th>启用</th><th>操作</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 09 AI处理策略（真实缺口） -->
+  <section class="pane" id="pane-strategy" data-intel-section="09-strategy">
+    <h3 class="intel-section-head">AI处理策略</h3>
+    <div class="gap-panel" id="ai-strategy-gap"></div>
+  </section>
+
+  <!-- 09 异常处理 -->
+  <section class="pane" id="pane-exceptions" data-intel-section="09-exceptions">
+    <h3 class="intel-section-head">异常处理</h3>
+    <div class="stats" id="exception-stats"></div>
+    <div class="bar"><span class="muted">数据来自巡检结果接口，仅展示真实巡检发现；未产生发现的异常类型不伪造记录。</span><span class="grow"></span><button class="btn btn-ghost btn-sm" id="exceptions-refresh" type="button">刷新</button></div>
+    <div class="table-wrap"><table class="table" id="finding-table"><thead><tr><th>时间</th><th>巡检项</th><th>对象</th><th>结果</th><th>实际数据</th><th>结论 / 建议</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 09 执行记录 -->
+  <section class="pane" id="pane-runs" data-intel-section="09-runs">
+    <h3 class="intel-section-head">执行记录</h3>
+    <div class="bar"><span class="muted">展示任务真实执行流水（最近 40 条）。</span><span class="grow"></span><button class="btn btn-ghost btn-sm" id="runs-refresh" type="button">刷新</button></div>
     <div class="table-wrap"><table class="table" id="run-table"><thead><tr><th>时间</th><th>任务</th><th>来源</th><th>状态</th><th>数据完整性</th><th>结论</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="pane" id="pane-inspections">
-    <div class="bar"><button class="btn btn-sm" id="insp-new">+ 自定义巡检</button><button class="btn btn-ghost btn-sm" id="insp-run-all">执行可运行巡检</button><span class="grow"></span><span class="muted" id="insp-summary"></span></div>
-    <div class="table-wrap"><table class="table" id="insp-table"><thead><tr><th>巡检项</th><th>分类</th><th>数据源</th><th>状态</th><th>风险</th><th>启用</th><th>操作</th></tr></thead><tbody></tbody></table></div>
-    <h3 style="font-size:15px;margin:18px 0 8px">巡检结果</h3>
-    <div class="table-wrap"><table class="table" id="finding-table"><thead><tr><th>时间</th><th>巡检项</th><th>对象</th><th>结果</th><th>实际数据</th><th>结论 / 建议</th></tr></thead><tbody></tbody></table></div>
-    <h3 style="font-size:15px;margin:18px 0 8px">数据源能力</h3>
-    <div class="table-wrap"><table class="table" id="source-table"><thead><tr><th>数据源</th><th>工具</th><th>返回字段</th><th>更新频率</th><th>分页 / 限流</th><th>状态</th><th>说明</th></tr></thead><tbody></tbody></table></div>
+  <!-- 10 知识管理 -->
+  <section class="pane" id="pane-knowledge" data-intel-section="10-knowledge">
+    <h3 class="intel-section-head">知识管理</h3>
+    <div class="bar"><button class="btn btn-sm" id="k-new" type="button">+ 新建知识</button><select id="k-cat"><option value="">全部分类</option><option value="price">价格策略</option><option value="activity">活动策略</option><option value="advertising">广告运营</option><option value="inventory">库存供应链</option><option value="sop">产品运营 SOP</option><option value="experience">历史经验</option><option value="platform">站点平台规则</option></select><input id="k-q" placeholder="搜索标题 / 正文" style="max-width:220px" /><button class="btn btn-ghost btn-sm" id="k-search" type="button">搜索</button><span class="grow"></span><span class="muted">AI 默认只检索已发布且在有效期内的知识。</span></div>
+    <div class="table-wrap"><table class="table" id="k-table"><thead><tr><th>标题</th><th>分类</th><th>站点</th><th>状态</th><th>版本</th><th>有效期</th><th>更新时间</th><th>操作</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="pane" id="pane-assistant">
+  <!-- 10 规则管理 -->
+  <section class="pane" id="pane-rules" data-intel-section="10-rules">
+    <h3 class="intel-section-head">规则管理</h3>
+    <div class="banner" id="k-conflict" style="display:none"></div>
+    <div class="bar"><button class="btn btn-ghost btn-sm" id="k-rule-new" type="button">+ 结构化规则</button><span class="muted">结构化规则需由用户提供真实经营标准，系统不预置数值。</span></div>
+    <div class="table-wrap"><table class="table" id="rule-table"><thead><tr><th>规则</th><th>类型</th><th>站点</th><th>活动</th><th>优先级</th><th>有效期</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 10 AI知识整理 -->
+  <section class="pane" id="pane-organize" data-intel-section="10-organize">
+    <h3 class="intel-section-head">AI知识整理</h3>
+    <div class="gap-panel" style="margin-bottom:10px"><b>真实缺口（planned）：</b>AI 自动抽取/整理候选知识与审核工作流 API 尚未实现；当前仅展示待处理草稿与待审核文档，供人工整理。</div>
+    <div class="table-wrap"><table class="table" id="organize-table"><thead><tr><th>标题</th><th>分类</th><th>状态</th><th>版本</th><th>更新时间</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 10 审核与版本 -->
+  <section class="pane" id="pane-review" data-intel-section="10-review">
+    <h3 class="intel-section-head">审核与版本</h3>
+    <div class="bar"><span class="muted">展示文档审核状态与版本记录；点击「查看版本」读取该文档历史版本。</span><span class="grow"></span><button class="btn btn-ghost btn-sm" id="review-refresh" type="button">刷新</button></div>
+    <div class="table-wrap"><table class="table" id="review-table"><thead><tr><th>标题</th><th>状态</th><th>当前版本</th><th>发布时间</th><th>更新时间</th><th>操作</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <!-- 10 调用记录（真实缺口） -->
+  <section class="pane" id="pane-knowledge-calls" data-intel-section="10-calls">
+    <h3 class="intel-section-head">知识调用记录</h3>
+    <div class="gap-panel" id="knowledge-calls-gap"></div>
+  </section>
+
+  <!-- 11 AI对话 -->
+  <section class="pane" id="pane-assistant" data-intel-section="11-chat">
+    <h3 class="intel-section-head">AI对话</h3>
     <div class="ai-shell">
       <aside class="ai-side">
-        <button class="btn btn-sm" id="a-new">+ 新建对话</button>
+        <button class="btn btn-sm" id="a-new" type="button">+ 新建对话</button>
         <div class="ai-side-title">历史对话</div>
         <div id="a-sessions" class="ai-sessions"></div>
         <div class="ai-side-note">豆包账号级反向调用未获官方支持；本页为 AI-1 对话与业务工具层，豆包对话能力标记为受阻。所有写入均需确认。</div>
       </aside>
       <main class="ai-main">
-        <div class="ai-head"><div><b id="a-title">AI 助手</b><div class="muted" id="a-context">未选择产品；可直接输入 ASIN / SKU / 人工品名</div></div><button class="btn btn-ghost btn-sm" id="a-clear">清除上下文</button></div>
+        <div class="ai-head"><div><b id="a-title">AI 助手</b><div class="muted" id="a-context">未选择产品；可直接输入 ASIN / SKU / 人工品名</div></div><button class="btn btn-ghost btn-sm" id="a-clear" type="button">清除上下文</button></div>
         <div id="a-messages" class="ai-messages">
           <div class="msg assistant"><div class="msg-body">直接输入运营需求，例如：<br>“帮我查询英国站 B09MVT8LXQ 目前的经营情况。”<br>“看看它的库存和小类排名。”<br>“根据知识库给它制定黑五运营计划。”<br>“每周一上午9点分析一次英国站所有主推款。”</div></div>
         </div>
@@ -129,16 +189,34 @@
       </main>
     </div>
     <div id="model-assistant"></div>
-    <h3 style="font-size:15px;margin:18px 0 8px">计划版本</h3>
+    <h3 class="intel-section-head" style="margin:18px 0 8px">计划版本</h3>
     <div class="table-wrap"><table class="table" id="plan-table"><thead><tr><th>产品</th><th>活动</th><th>版本</th><th>参考价</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody></tbody></table></div>
   </section>
 
-  <section class="pane" id="pane-knowledge">
-    <div class="banner" id="k-conflict" style="display:none"></div>
-    <div class="bar"><button class="btn btn-sm" id="k-new">+ 新建知识</button><select id="k-cat"><option value="">全部分类</option><option value="price">价格策略</option><option value="activity">活动策略</option><option value="advertising">广告运营</option><option value="inventory">库存供应链</option><option value="sop">产品运营 SOP</option><option value="experience">历史经验</option><option value="platform">站点平台规则</option></select><input id="k-q" placeholder="搜索标题 / 正文" style="max-width:220px" /><button class="btn btn-ghost btn-sm" id="k-search">搜索</button><span class="grow"></span><span class="muted">AI 默认只检索已发布且在有效期内的知识。</span></div>
-    <div class="table-wrap"><table class="table" id="k-table"><thead><tr><th>标题</th><th>分类</th><th>站点</th><th>状态</th><th>版本</th><th>有效期</th><th>更新时间</th><th>操作</th></tr></thead><tbody></tbody></table></div>
-    <div class="bar" style="margin-top:12px"><button class="btn btn-ghost btn-sm" id="k-rule-new">+ 结构化规则</button><span class="muted">结构化规则需由用户提供真实经营标准，系统不预置数值。</span></div>
-    <div class="table-wrap"><table class="table" id="rule-table"><thead><tr><th>规则</th><th>类型</th><th>站点</th><th>活动</th><th>优先级</th><th>有效期</th></tr></thead><tbody></tbody></table></div>
+  <!-- 11 AI能力配置 -->
+  <section class="pane" id="pane-a-capability" data-intel-section="11-capability">
+    <h3 class="intel-section-head">AI能力配置</h3>
+    <div class="muted" style="margin-bottom:8px">只引用第 12 页模型连接对象并展示能力状态；模型供应商、API 地址、API Key、模型 ID 与连接测试统一在第 12 页「模型配置」维护，本页不重复建设凭证管理。</div>
+    <div id="capability-root">加载中…</div>
+  </section>
+
+  <!-- 11 调用策略 -->
+  <section class="pane" id="pane-a-strategy" data-intel-section="11-strategy">
+    <h3 class="intel-section-head">调用策略</h3>
+    <div class="muted" style="margin-bottom:8px">读取第 12 页模型连接对象的超时、输出上限、并发与请求上限参数（只读）；修改参数或凭证请通过明确链接进入第 12 页。</div>
+    <div id="assistant-strategy-root">加载中…</div>
+  </section>
+
+  <!-- 11 费用与预算 -->
+  <section class="pane" id="pane-a-budget" data-intel-section="11-budget">
+    <h3 class="intel-section-head">费用与预算</h3>
+    <div id="budget-root">加载中…</div>
+  </section>
+
+  <!-- 11 调用记录 -->
+  <section class="pane" id="pane-a-logs" data-intel-section="11-logs">
+    <h3 class="intel-section-head">调用记录</h3>
+    <div id="call-logs-root">加载中…</div>
   </section>
 </div>
 

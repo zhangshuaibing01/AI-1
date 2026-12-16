@@ -1,0 +1,1032 @@
+{
+ "schema_version": "1.0.0",
+ "project": "P08-UI-001",
+ "repository": "zhangshuaibing01/AI-1",
+ "generated_at": "2026-12-16",
+ "layout_rules": {
+  "global_shell": [
+   "fixed_12_nav",
+   "top_context_bar",
+   "main_workspace",
+   "right_detail_drawer"
+  ],
+  "catalog_pages": [
+   "02",
+   "03",
+   "04",
+   "05",
+   "06",
+   "07",
+   "08"
+  ],
+  "management_entries": [
+   "settings",
+   "account_security",
+   "runtime_logs"
+  ]
+ },
+ "status_definitions": {
+  "ok": "正常",
+  "insufficient": "数据不足",
+  "not_connected": "未接入",
+  "pending_verify": "待验证",
+  "partial": "部分支持",
+  "not_applicable": "不适用",
+  "incomplete": "数据不完整",
+  "stale": "数据过期",
+  "identity_conflict": "身份冲突",
+  "unauthorized": "未授权",
+  "upstream_error": "接口异常"
+ },
+ "pages": [
+  {
+   "page_id": "01",
+   "page_name": "运营工作台",
+   "navigation_order": 1,
+   "canonical_route": "/#/overview",
+   "legacy_routes": [
+    "/",
+    "/index.html",
+    "/studio/1.html"
+   ],
+   "layout_type": "global_workspace",
+   "product_context_required": false,
+   "section_ids": [
+    "S1_PENDING_HUMAN",
+    "S2_TODAY_EXECUTE",
+    "S3_AI_RUNNING",
+    "S4_TODAY_DONE",
+    "S5_KEY_PRODUCTS"
+   ],
+   "feature_ids": [
+    "F01_OVERVIEW_COUNTS",
+    "F02_PENDING_PLANS",
+    "F03_TODAY_QUEUE",
+    "F04_AI_RUNNING",
+    "F05_TODAY_DONE",
+    "F06_KEY_PRODUCTS"
+   ],
+   "required_data": [
+    "全局指标/待办/异常/计划/任务/AI状态"
+   ],
+   "data_sources": [
+    "D1:/api/overview,/api/intel/overview",
+    "planned:/api/workspace/summary"
+   ],
+   "owned_entities": [
+    "全局汇总视图/工作入口"
+   ],
+   "permissions": [
+    "登录只读"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "04",
+    "05",
+    "06",
+    "07",
+    "08",
+    "09",
+    "10",
+    "11",
+    "12"
+   ],
+   "acceptance_requirements": [
+    "四区固定展示；未接入显示状态不以0代替",
+    "可下钻源页面/对象ID",
+    "无独立业务数据副本"
+   ],
+   "section_labels": [
+    "待人工处理",
+    "今日待执行",
+    "AI执行中",
+    "今日已完成",
+    "经营异常",
+    "重点运营任务",
+    "AI工作动态",
+    "重点运营产品"
+   ]
+  },
+  {
+   "page_id": "02",
+   "page_name": "产品运营中心",
+   "navigation_order": 2,
+   "canonical_route": "/products",
+   "legacy_routes": [
+    "/products.html",
+    "/product.html",
+    "/studio/2.html"
+   ],
+   "layout_type": "global_workspace_with_catalog",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_PRODUCT_CATALOG",
+    "S2_PROFILE",
+    "S3_STAGE_GOAL",
+    "S4_BUSINESS_DATA",
+    "S5_AI_JUDGEMENT",
+    "S6_TODOS",
+    "S7_TIMELINE"
+   ],
+   "feature_ids": [
+    "F01_PRODUCT_LIST",
+    "F02_ARCHIVE_TAGS",
+    "F03_STAGE_TARGET",
+    "F04_LIVE_DATA",
+    "F05_AI_REVIEW",
+    "F06_TODOS",
+    "F07_PROCESS"
+   ],
+   "required_data": [
+    "身份/店铺站点/品名标签/领星业绩利润库存广告/计划任务记录"
+   ],
+   "data_sources": [
+    "领星:/api/intel/live/product",
+    "D1:product_catalog,product_stores,product_tags"
+   ],
+   "owned_entities": [
+    "产品身份与档案",
+    "人工品名与标签",
+    "父子关系与同步状态"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF；受授权范围"
+   ],
+   "related_pages": [
+    "03",
+    "04",
+    "05",
+    "06",
+    "07",
+    "08",
+    "09",
+    "11",
+    "12"
+   ],
+   "acceptance_requirements": [
+    "ASIN不得单独跨店唯一",
+    "多匹配/冲突/未授权阻断",
+    "02-08共用统一目录与product_id上下文"
+   ],
+   "section_labels": [
+    "产品档案",
+    "运营阶段及目标",
+    "商品经营数据",
+    "AI运营判断",
+    "关联待办",
+    "过去现在未来运营进程"
+   ]
+  },
+  {
+   "page_id": "03",
+   "page_name": "运营节奏与计划",
+   "navigation_order": 3,
+   "canonical_route": "/calendar",
+   "legacy_routes": [
+    "/calendar.html",
+    "/studio/3.html"
+   ],
+   "layout_type": "global_workspace_with_catalog",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_GOAL_PLAN",
+    "S3_AI_ANALYSIS",
+    "S4_RHYTHM",
+    "S5_PERIOD_VIEWS",
+    "S6_PLAN_VERSION",
+    "S7_SCHEDULE"
+   ],
+   "feature_ids": [
+    "F01_CALENDAR",
+    "F02_PRICE_PLANS",
+    "F03_PLAN_VERSIONS",
+    "F04_CONFIRM_RECALC",
+    "F05_DEPENDENCIES",
+    "F06_TASK_GENERATION"
+   ],
+   "required_data": [
+    "产品上下文/目标/计划版本/依赖/日历/价格计划/知识与实时依据"
+   ],
+   "data_sources": [
+    "D1:ai_plan_versions,ai_plan_items,plan_dependencies,product_calendar_events,product_price_plans",
+    "领星:/api/intel/live/product"
+   ],
+   "owned_entities": [
+    "运营目标",
+    "统一计划版本/条目/依赖",
+    "日历事件",
+    "价格计划"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF；草案需确认"
+   ],
+   "related_pages": [
+    "01",
+    "02",
+    "05",
+    "06",
+    "07",
+    "09",
+    "10",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "不覆盖已确认/历史版本",
+    "确认生成内部节点/任务",
+    "周期视图共用同一版本"
+   ],
+   "section_labels": [
+    "当前主要目标",
+    "当前运行方案",
+    "AI分析与判断",
+    "运营节奏图",
+    "年/月/周/日视图",
+    "计划版本",
+    "近期执行安排"
+   ]
+  },
+  {
+   "page_id": "04",
+   "page_name": "市场与竞品",
+   "navigation_order": 4,
+   "canonical_route": "/products?view=competitors",
+   "legacy_routes": [
+    "/product.html?view=competitors",
+    "/studio/4.html"
+   ],
+   "layout_type": "page_with_catalog_target",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_MARKET_OVERVIEW",
+    "S3_AI_JUDGEMENT",
+    "S4_COMPETITORS",
+    "S5_COMPARE",
+    "S6_TRENDS",
+    "S7_ALERTS"
+   ],
+   "feature_ids": [
+    "F01_COMPETITOR_CRUD",
+    "F02_SNAPSHOT_HISTORY",
+    "F03_COMPETITOR_LIVE",
+    "F04_MARKET_DATA",
+    "F05_ALERTS",
+    "F06_AI_REVIEW"
+   ],
+   "required_data": [
+    "自身价格销量排名评分/竞品价格评分活动/市场趋势"
+   ],
+   "data_sources": [
+    "D1:competitors,product_competitor_links,competitor_*_snapshots,competitor_activity_records",
+    "领星:fetchCompetitor",
+    "planned:市场数据源"
+   ],
+   "owned_entities": [
+    "竞品档案",
+    "竞品价格/评分快照",
+    "竞品活动记录"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "05",
+    "06",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "有限样本不代表全市场",
+    "缺失市场源显示未接入",
+    "预警可追溯"
+   ],
+   "section_labels": [
+    "当前市场概况",
+    "AI市场分析与判断",
+    "重点竞品监控",
+    "竞品对比",
+    "市场需求与竞品趋势",
+    "市场预警与动态"
+   ]
+  },
+  {
+   "page_id": "05",
+   "page_name": "关键词与广告",
+   "navigation_order": 5,
+   "canonical_route": "/products?view=ads",
+   "legacy_routes": [
+    "/product.html?view=ads",
+    "/studio/5.html"
+   ],
+   "layout_type": "page_with_catalog_target",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_OVERVIEW",
+    "S3_AI_JUDGEMENT",
+    "S4_KEYWORDS",
+    "S5_CAMPAIGNS",
+    "S6_SEARCH_TERMS",
+    "S7_PROMOTION_PLAN",
+    "S8_OPTIMIZATION"
+   ],
+   "feature_ids": [
+    "F01_ADS_OVERVIEW",
+    "F02_KEYWORD_OBS",
+    "F03_CAMPAIGNS_ADGROUPS",
+    "F04_SEARCH_TERMS",
+    "F05_PLAN_DRAFT",
+    "F06_OPTIMIZATION",
+    "F07_AI_REVIEW"
+   ],
+   "required_data": [
+    "关键词/排名/搜索量/活动广告组/搜索词/花费成交/CTR CVR CPC CPA ACOS ROAS TACOS"
+   ],
+   "data_sources": [
+    "领星:fetchAds(店铺级),fetchKeywordRanking,fetchSearchTerms",
+    "D1:keyword_observations(无写入源)"
+   ],
+   "owned_entities": [
+    "关键词观察记录",
+    "推广方案(规划)"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "04",
+    "06",
+    "09",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "广告粒度明确不得冒充ASIN级",
+    "分页不完整→数据不足；零成交CPA为空",
+    "TACOS/搜索词明细/推广计划未实现须标注"
+   ],
+   "section_labels": [
+    "关键词与广告概况",
+    "AI关键词与广告判断",
+    "关键词库及推广目标",
+    "广告活动及广告组",
+    "搜索词及转化分析",
+    "推广计划",
+    "待优化事项"
+   ]
+  },
+  {
+   "page_id": "06",
+   "page_name": "价格与利润",
+   "navigation_order": 6,
+   "canonical_route": "/products?view=profit",
+   "legacy_routes": [
+    "/product.html?view=profit",
+    "/studio/6.html"
+   ],
+   "layout_type": "page_with_catalog_target",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_OVERVIEW",
+    "S3_AI_JUDGEMENT",
+    "S4_COMPARE",
+    "S5_TREND",
+    "S6_COST",
+    "S7_SCENARIOS",
+    "S8_PLAN_ALERTS"
+   ],
+   "feature_ids": [
+    "F01_PRICE_OBS",
+    "F02_PROFIT_READ",
+    "F03_MARGIN_BREAKEVEN_CPA",
+    "F04_COMPARE",
+    "F05_SCENARIOS",
+    "F06_PRICE_PLANS",
+    "F07_ALERTS",
+    "F08_AI_REVIEW"
+   ],
+   "required_data": [
+    "售价/历史价/促销价/销量销售额/成本项/币种/竞品价/利润指标"
+   ],
+   "data_sources": [
+    "领星:fetchProfit,fetchPerformance,fetchCompetitor",
+    "D1:product_price_observations,product_price_plans",
+    "public/scenario-math.js"
+   ],
+   "owned_entities": [
+    "价格观察记录",
+    "价格计划",
+    "利润与情景测算视图"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "04",
+    "05",
+    "07",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "缺成本不得编造利润",
+    "跨币种不直接合计",
+    "指标可复算；价格计划不覆盖历史"
+   ],
+   "section_labels": [
+    "价格与利润概况",
+    "AI价格竞争力与利润判断",
+    "自身与竞品价格比较",
+    "同周期价格及经营效果趋势",
+    "成本与利润结构",
+    "情景测算",
+    "价格计划与风险预警"
+   ]
+  },
+  {
+   "page_id": "07",
+   "page_name": "库存与货件",
+   "navigation_order": 7,
+   "canonical_route": "/products?view=inventory",
+   "legacy_routes": [
+    "/product.html?view=inventory",
+    "/studio/7.html"
+   ],
+   "layout_type": "page_with_catalog_target",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_OVERVIEW",
+    "S3_AI_JUDGEMENT",
+    "S4_FORECAST",
+    "S5_REPLENISHMENT",
+    "S6_SHIPMENTS",
+    "S7_AGE_COST",
+    "S8_ALERTS"
+   ],
+   "feature_ids": [
+    "F01_INVENTORY_SNAPSHOT",
+    "F02_FORECAST",
+    "F03_REPLENISHMENT",
+    "F04_SHIPMENTS",
+    "F05_AGE_COST",
+    "F06_ALERTS",
+    "F07_AI_REVIEW"
+   ],
+   "required_data": [
+    "库存/历史销量/货件/周期参数/安全库存/库龄/仓储成本"
+   ],
+   "data_sources": [
+    "D1:product_inventory_snapshots,product_inventory_forecasts",
+    "领星:fetchListing,fetchShipments,fetchInventoryAge",
+    "public/scenario-math.js"
+   ],
+   "owned_entities": [
+    "库存快照",
+    "库存预测与补货方案",
+    "90天预测计算视图"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "05",
+    "06",
+    "09",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "预测逐日扣减/货件按可售日入账/不结转缺口",
+    "库龄QA缺失显示未接入不得填0",
+    "情景与正式预测分开标注"
+   ],
+   "section_labels": [
+    "库存与货件概况",
+    "AI库存与供应链判断",
+    "未来库存动态预测",
+    "补货计划",
+    "货件跟踪",
+    "库龄与成本",
+    "库存风险预警"
+   ]
+  },
+  {
+   "page_id": "08",
+   "page_name": "运营记录",
+   "navigation_order": 8,
+   "canonical_route": "/products?view=logs",
+   "legacy_routes": [
+    "/product.html?view=logs",
+    "/studio/8.html"
+   ],
+   "layout_type": "page_with_catalog_target",
+   "product_context_required": true,
+   "section_ids": [
+    "S1_CATALOG",
+    "S2_OVERVIEW",
+    "S3_AI_SUMMARY",
+    "S4_TIMELINE",
+    "S5_REVIEW",
+    "S6_EXPERIENCE",
+    "S7_TODOS"
+   ],
+   "feature_ids": [
+    "F01_LOGS",
+    "F02_REVISIONS",
+    "F03_TIMELINE",
+    "F04_REVIEW",
+    "F05_KNOWLEDGE_CANDIDATE",
+    "F06_AI_SUMMARY"
+   ],
+   "required_data": [
+    "历史操作/主体/原因/前后参数/计划目标/证据/结果"
+   ],
+   "data_sources": [
+    "D1:product_operation_logs,product_operation_log_revisions",
+    "planned:复盘/经验实体"
+   ],
+   "owned_entities": [
+    "运营记录与修订历史",
+    "复盘结论/知识候选(规划)"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "02",
+    "03",
+    "09",
+    "10",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "历史事实不得被后续计划覆盖",
+    "复盘基于观察期真实数据",
+    "经验仅为候选需审核"
+   ],
+   "section_labels": [
+    "运营历史概况",
+    "AI运营历史总结",
+    "运营时间轴",
+    "效果复盘",
+    "运营经验",
+    "复核待办"
+   ]
+  },
+  {
+   "page_id": "09",
+   "page_name": "任务与巡检",
+   "navigation_order": 9,
+   "canonical_route": "/intel#tasks",
+   "legacy_routes": [
+    "/intel",
+    "/intel.html",
+    "/#/workflows",
+    "/studio/9.html"
+   ],
+   "layout_type": "global_workspace_tabs",
+   "product_context_required": false,
+   "section_ids": [
+    "S1_EXECUTION_QUEUE",
+    "S2_TASK_CONFIG",
+    "S3_INSPECTION_CONFIG",
+    "S4_AI_STRATEGY",
+    "S5_EXCEPTION",
+    "S6_RUN_RECORDS"
+   ],
+   "feature_ids": [
+    "F01_TASK_CRUD",
+    "F02_TASK_RUN",
+    "F03_INSPECTIONS",
+    "F04_FINDINGS",
+    "F05_AI_CONFIRM",
+    "F06_AI_STRATEGY_GAP",
+    "F07_RUN_HISTORY",
+    "F08_WORKFLOW_LINK"
+   ],
+   "required_data": [
+    "计划/业务数据/有效规则/AI分析/数据源能力/调度状态"
+   ],
+   "data_sources": [
+    "D1:ai_tasks,ai_task_runs,inspection_items,inspection_runs,inspection_findings",
+    "D1:workflow definitions (/api/workflows)"
+   ],
+   "owned_entities": [
+    "任务与调度状态",
+    "巡检项/执行/发现",
+    "执行记录与证据",
+    "自动化工作流入口（历史链接兼容）"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF；草案需确认"
+   ],
+   "related_pages": [
+    "01",
+    "02",
+    "03",
+    "10",
+    "11",
+    "12"
+   ],
+   "acceptance_requirements": [
+    "run_key幂等/时区DST/超时补跑",
+    "待审批不自动执行",
+    "证据与错误可追溯"
+   ],
+   "subnav": [
+    {
+     "id": "queue",
+     "label": "执行队列",
+     "route": "/intel#tasks",
+     "section_id": "S1_EXECUTION_QUEUE",
+     "state": "wired"
+    },
+    {
+     "id": "task-config",
+     "label": "任务配置",
+     "route": "/intel#tasks/config",
+     "section_id": "S2_TASK_CONFIG",
+     "state": "wired"
+    },
+    {
+     "id": "inspections",
+     "label": "巡检配置",
+     "route": "/intel#inspections",
+     "section_id": "S3_INSPECTION_CONFIG",
+     "state": "wired"
+    },
+    {
+     "id": "strategy",
+     "label": "AI处理策略",
+     "route": "/intel#strategy",
+     "section_id": "S4_AI_STRATEGY",
+     "state": "defined"
+    },
+    {
+     "id": "exceptions",
+     "label": "异常处理",
+     "route": "/intel#exceptions",
+     "section_id": "S5_EXCEPTION",
+     "state": "wired"
+    },
+    {
+     "id": "runs",
+     "label": "执行记录",
+     "route": "/intel#runs",
+     "section_id": "S6_RUN_RECORDS",
+     "state": "wired"
+    }
+   ],
+   "section_labels": [
+    "执行队列",
+    "任务配置",
+    "巡检配置",
+    "AI处理策略",
+    "异常处理",
+    "执行记录"
+   ]
+  },
+  {
+   "page_id": "10",
+   "page_name": "运营知识库",
+   "navigation_order": 10,
+   "canonical_route": "/intel#knowledge",
+   "legacy_routes": [
+    "/intel.html",
+    "/studio/10.html"
+   ],
+   "layout_type": "global_workspace_tabs",
+   "product_context_required": false,
+   "section_ids": [
+    "S1_KNOWLEDGE",
+    "S2_RULES",
+    "S3_AI_ORGANIZE",
+    "S4_REVIEW_VERSION",
+    "S5_CALL_RECORDS"
+   ],
+   "feature_ids": [
+    "F01_DOC_CRUD_SEARCH",
+    "F02_RULES_CONFLICT_PUBLISH",
+    "F03_AI_CANDIDATE",
+    "F04_REVIEW_VERSION",
+    "F05_CALL_RECORDS_DEFINED_GAP"
+   ],
+   "required_data": [
+    "人工知识/外部资料/复盘/巡检经验/AI研究"
+   ],
+   "data_sources": [
+    "D1:knowledge_documents,knowledge_versions,knowledge_chunks,knowledge_rules"
+   ],
+   "owned_entities": [
+    "知识原文/分类/规则/适用范围/来源/有效期/审核/发布/版本"
+   ],
+   "permissions": [
+    "登录只读；写需CSRF"
+   ],
+   "related_pages": [
+    "03",
+    "08",
+    "09",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "仅检索已发布且有效知识/规则",
+    "未审核候选不可执行",
+    "生产为空如实显示"
+   ],
+   "subnav": [
+    {
+     "id": "knowledge",
+     "label": "知识管理",
+     "route": "/intel#knowledge",
+     "section_id": "S1_KNOWLEDGE",
+     "state": "wired"
+    },
+    {
+     "id": "rules",
+     "label": "规则管理",
+     "route": "/intel#knowledge/rules",
+     "section_id": "S2_RULES",
+     "state": "wired"
+    },
+    {
+     "id": "organize",
+     "label": "AI知识整理",
+     "route": "/intel#knowledge/organize",
+     "section_id": "S3_AI_ORGANIZE",
+     "state": "wired"
+    },
+    {
+     "id": "review",
+     "label": "审核与版本",
+     "route": "/intel#knowledge/review",
+     "section_id": "S4_REVIEW_VERSION",
+     "state": "wired"
+    },
+    {
+     "id": "calls",
+     "label": "调用记录",
+     "route": "/intel#knowledge/calls",
+     "section_id": "S5_CALL_RECORDS",
+     "state": "defined"
+    }
+   ],
+   "section_labels": [
+    "知识管理",
+    "规则管理",
+    "AI知识整理",
+    "审核与版本",
+    "调用记录"
+   ]
+  },
+  {
+   "page_id": "11",
+   "page_name": "AI智能中心",
+   "navigation_order": 11,
+   "canonical_route": "/intel#assistant",
+   "legacy_routes": [
+    "/intel.html",
+    "/ai",
+    "/ai.html",
+    "/studio/11.html"
+   ],
+   "layout_type": "global_workspace_tabs",
+   "product_context_required": false,
+   "section_ids": [
+    "S1_AI_CHAT",
+    "S2_AI_ACCESS",
+    "S3_CAPABILITY",
+    "S4_CALL_STRATEGY",
+    "S5_COST_BUDGET",
+    "S6_CALL_RECORDS"
+   ],
+   "feature_ids": [
+    "F01_RULE_ASSISTANT",
+    "F02_MODEL_CHAT",
+    "F03_ACCOUNTS_TOKENS",
+    "F04_MODEL_STATUS",
+    "F05_USAGE_BUDGET",
+    "F06_CALL_AUDIT",
+    "F07_TOOL_REGISTRY",
+    "F08_CAPABILITY_STRATEGY_BUDGET_LOGS"
+   ],
+   "required_data": [
+    "12页模型状态/授权业务数据/模型usage/日志费用预算"
+   ],
+   "data_sources": [
+    "D1:ai_assistant_*,ai_model_chat_*,ai_model_usage,ai_accounts,ai_tokens,mcp_call_logs",
+    "API:/api/models/chat,/usage,/status"
+   ],
+   "owned_entities": [
+    "AI会话(规则助手/内置模型独立)",
+    "AI接入账号令牌",
+    "用量费用与预算"
+   ],
+   "permissions": [
+    "登录；模型配置需管理员；密钥只掩码"
+   ],
+   "related_pages": [
+    "01",
+    "02",
+    "03",
+    "07",
+    "10",
+    "12"
+   ],
+   "acceptance_requirements": [
+    "规则助手与内置模型明确区分不互冒充",
+    "模型不可用显示状态不回退规则回复",
+    "Key配置仅在12页"
+   ],
+   "subnav": [
+    {
+     "id": "chat",
+     "label": "AI对话",
+     "route": "/intel#assistant",
+     "section_id": "S1_AI_CHAT",
+     "state": "wired"
+    },
+    {
+     "id": "access",
+     "label": "AI接入管理",
+     "route": "/ai",
+     "section_id": "S2_AI_ACCESS",
+     "state": "wired"
+    },
+    {
+     "id": "capability",
+     "label": "AI能力配置",
+     "route": "/intel#assistant/capability",
+     "section_id": "S3_CAPABILITY",
+     "state": "wired"
+    },
+    {
+     "id": "strategy",
+     "label": "调用策略",
+     "route": "/intel#assistant/strategy",
+     "section_id": "S4_CALL_STRATEGY",
+     "state": "wired"
+    },
+    {
+     "id": "budget",
+     "label": "费用与预算",
+     "route": "/intel#assistant/budget",
+     "section_id": "S5_COST_BUDGET",
+     "state": "wired"
+    },
+    {
+     "id": "logs",
+     "label": "调用记录",
+     "route": "/intel#assistant/logs",
+     "section_id": "S6_CALL_RECORDS",
+     "state": "wired"
+    }
+   ],
+   "section_labels": [
+    "AI对话",
+    "AI接入管理",
+    "AI能力配置",
+    "调用策略",
+    "费用与预算",
+    "调用记录"
+   ]
+  },
+  {
+   "page_id": "12",
+   "page_name": "软件对接中心",
+   "navigation_order": 12,
+   "canonical_route": "/#/integrations",
+   "legacy_routes": [
+    "/model-config.html",
+    "/studio/12.html"
+   ],
+   "layout_type": "global_workspace_tabs",
+   "product_context_required": false,
+   "section_ids": [
+    "S1_SOFTWARE_ACCESS",
+    "S2_CUSTOMERS_STORES",
+    "S3_CAPABILITY_MAPPING",
+    "S4_API_PERMISSIONS",
+    "S5_TEST_RUN_RECORDS",
+    "S6_MODEL_CONFIG"
+   ],
+   "feature_ids": [
+    "F01_INTEGRATIONS_CREDENTIALS",
+    "F02_MODEL_CONFIG_KEYS",
+    "F03_CUSTOMER_STORE_AUTH",
+    "F04_CAPABILITY",
+    "F05_PERMISSIONS",
+    "F06_TESTS_LOGS"
+   ],
+   "required_data": [
+    "官方协议/软件连接/模型供应商/客户店铺授权/接口能力字段/测试结果"
+   ],
+   "data_sources": [
+    "D1:integrations,integration_configs,integration_credentials,integration_checks,integration_mcp_profiles,ai_model_configs,ai_model_key_history,data_source_capabilities,business_entities,business_entity_stores",
+    "API:/api/integrations,/api/models/*,/api/intel/sources,/api/logs"
+   ],
+   "owned_entities": [
+    "连接凭证与模型配置(唯一密钥管理)",
+    "模型供应商/API地址/API Key/模型ID/连接测试",
+    "客户主体与店铺授权",
+    "数据源能力/数据字典/粒度",
+    "接口启用与权限状态",
+    "连接测试与运行记录"
+   ],
+   "permissions": [
+    "管理员；写需CSRF；密钥加密仅掩码"
+   ],
+   "related_pages": [
+    "01",
+    "02",
+    "03",
+    "04",
+    "05",
+    "06",
+    "07",
+    "08",
+    "09",
+    "10",
+    "11"
+   ],
+   "acceptance_requirements": [
+    "不恢复五个已关闭领星代理入口",
+    "未授权不返指标；未映射店铺不默认归属",
+    "模型仅官方白名单HTTPS；失败保留原配置可回滚"
+   ],
+   "subnav": [
+    {
+     "id": "software",
+     "label": "软件接入",
+     "route": "/#/integrations?section=software",
+     "section_id": "S1_SOFTWARE_ACCESS",
+     "state": "wired"
+    },
+    {
+     "id": "customers",
+     "label": "客户与店铺",
+     "route": "/#/integrations?section=customers",
+     "section_id": "S2_CUSTOMERS_STORES",
+     "state": "wired"
+    },
+    {
+     "id": "capabilities",
+     "label": "数据能力与映射",
+     "route": "/#/integrations?section=capabilities",
+     "section_id": "S3_CAPABILITY_MAPPING",
+     "state": "wired"
+    },
+    {
+     "id": "permissions",
+     "label": "接口权限",
+     "route": "/#/integrations?section=permissions",
+     "section_id": "S4_API_PERMISSIONS",
+     "state": "wired"
+    },
+    {
+     "id": "tests",
+     "label": "测试与运行记录",
+     "route": "/#/integrations?section=tests",
+     "section_id": "S5_TEST_RUN_RECORDS",
+     "state": "wired"
+    },
+    {
+     "id": "model-config",
+     "label": "模型配置",
+     "route": "/model-config.html",
+     "section_id": "S6_MODEL_CONFIG",
+     "state": "wired"
+    }
+   ],
+   "section_labels": [
+    "软件接入",
+    "客户与店铺",
+    "数据能力与映射",
+    "接口权限",
+    "测试与运行记录",
+    "模型配置"
+   ]
+  }
+ ],
+ "delivery_status_definitions": {
+  "defined": "规范与注册表已定义",
+  "implemented": "前端源码已实现（含明确缺口工作区）",
+  "wired": "已接入真实 API/路由并通过本地自动化与 mock 浏览器交互测试",
+  "accepted": "已部署生产并使用真实数据验收（本分支未部署，不得宣称已验收）"
+ },
+ "delivery_status": {
+  "defined": true,
+  "implemented": true,
+  "wired": false,
+  "accepted": false,
+  "note": "本地源码、单元测试与 mock 浏览器测试通过；尚未合并 main / 未生产部署，真实生产验收为 false"
+ }
+}

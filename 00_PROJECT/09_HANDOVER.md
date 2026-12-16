@@ -4,7 +4,7 @@
 
 ## 0. 自动化开发执行规范（2026-12-16 永久生效，详见 AGENTS.md 第九节）
 
-- **分工**：用户负责确定目标、提供必要授权及重大决策；AI 负责实际操作、开发、测试、修复、提交和结果汇报。不得把 AI 降级为只提供操作说明、要求用户逐步手动执行的工具。
+- **分工**：用户负责确定目标、提供必要授权及重大决策；AI 负责实际操作、开发、测试、修复、提交和结果汇报。不得将 AI 降级为只提供操作说明、要求用户逐步手动执行的工具。
 - **授权范围内直接执行**：读仓库/文档、建分支、改源码/文档、Git、Push、创建/更新 PR、跑测试、查 GitHub Actions、分析失败日志、修复测试失败、只读生产验证、更新进度与交接记录，均由 AI 自动连续执行，不逐项申请、不要求用户手动点按钮。
 - **连续执行**：按任务路线连续推进；遇局部阻塞继续执行不受影响的任务。
 - **仍需单独授权的边界**：未授权 main 合并、正式生产部署、生产数据库迁移、生产数据删除/修改、Cloudflare Secrets 修改、新增付费服务或超预算、模型 API Key 等敏感凭证配置、重大架构变更、其他不可逆或高风险操作。
@@ -25,14 +25,16 @@
 - V2 第一批 / 第二批已合入 `main`：`src/live-identity.ts`（`selectLiveRow` / `completeSum` / `usablePage`）；产品详情按需读取广告 / 关键词与贡献毛利、90 天库存情景（`public/scenario-math.js`）；计划重算生成新版本不覆盖旧版。
 - 生产验证：CI `6f609eb` success；`Verify live ai-1 0.8.0`（`deploy/ai1-080-6f609eb` / `e2c15b3`）success；`Verify production (read-only)` Run #1（[run 49711405701](https://github.com/zhangshuaibing01/AI-1/actions/runs/49711405701)，Success，2026-12-16）已由用户手动触发通过。
 - 口径：生产发布 Commit 与当前 main HEAD 分别记录；验收记录单独记录，不得用部署证据替代验收结论。
-- 接手必读：[37_P08-001 基线报告](37_P08-001_BASELINE_REPORT.md)、[38_P08-002 十二页审计矩阵](38_P08-002_12PAGE_AUDIT.md)、[39_P08-003 真实数据检查](39_P08-003_REAL_DATA_CHECK.md)、[40_P08-004 MCP 权限复核](40_P08-004_MCP_PERMISSION_CHECK.md)、[41_P08-005-A 实施记录](41_P08-005-A_IMPLEMENTATION.md)。
+- **P08-UI-001 永久规范（最新，接手先读）**：`42`–`50`、`page-registry.json`、[51 实施报告](51_P08-UI-001_IMPLEMENTATION_REPORT.md)；开发分支 `feature/p08-ui-001`（基线 `feature/p08-005-a`），禁止未经授权合并 main/部署。
+- 原接手必读：[37_P08-001 基线报告](37_P08-001_BASELINE_REPORT.md)、[38_P08-002 十二页审计矩阵](38_P08-002_12PAGE_AUDIT.md)、[39_P08-003 真实数据检查](39_P08-003_REAL_DATA_CHECK.md)、[40_P08-004 MCP 权限复核](40_P08-004_MCP_PERMISSION_CHECK.md)、[41_P08-005-A 实施记录](41_P08-005-A_IMPLEMENTATION.md)。
 - 生产验证长期机制：`.github/workflows/verify-production.yml`（只读、手动触发、无密钥）已随 P08-001 分支提交；主分支仍保留 `deploy.yml` 手动部署流程。
 
 ## 1.2 P08-005-A 开发中状态（2026-12-16）
 
 - PR [#5](https://github.com/zhangshuaibing01/AI-1/pull/5)：`feature/p08-005-a` → `main`，未合并、未部署、未应用生产迁移。
 - 已完成：A00 架构决策文档；A01 统一身份授权基础；A02 模型适配层（openai-chat / anthropic-messages / gemini-generate，五供应商官方白名单）；A03 配置/密钥/连接测试/启用停用/回滚 API；A04 对话/用量/预算 API；A08 部分（单元测试、TypeScript、构建、SQLite 迁移验证）。
-- 未完成：A05 真实数据标准化、A06 内置 AI 只读业务工具、A07 分析与草案生成、第 02/11/12 页前端 UI、真实模型最小调用、浏览器 UI 测试、05/06/08/10/CHANGELOG/README 等文档更新。
+- 前端补充（同分支后续提交，当前 head 以 GitHub 为准）：第 12 页 `public/model-config.html/js` 模型配置中心（配置/掩码密钥更换回滚/连接测试/启停/默认/用量/未映射店铺审计）；第 11 页 `public/model-chat.js` 内置模型独立助手面板（区分模式、多轮、取消、费用展示，失败不回退规则回复）；`public/ai.html` 模型配置链接改 `/model-config.html`。
+- 未完成：A05 真实数据标准化、A06 内置 AI 只读业务工具、A07 分析与草案生成、第 02 页商品选择/授权身份上下文联动、真实模型最小调用、浏览器 UI 测试（缺 CHROME_BIN）、真实领星连接验收、05/06/08/10/CHANGELOG/README 等文档逐份更新。
 - 阻塞：模型供应商名称 / 协议类型 / 官方 API 地址 / 模型 ID / 测试费用上限与真实调用授权均待用户提供；明文 API Key 不得进聊天，部署授权后由用户在 AI-1 后台输入。
 
 ## 2. 必须知道的架构变化（ARCH-001，经 P08-005-A 补充）
