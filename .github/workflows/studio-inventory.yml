@@ -1,0 +1,12 @@
+name: Asset inventory
+on:
+  push:
+    branches: [check/studio-assets]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: find public -type f -exec sha256sum {} +
