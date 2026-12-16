@@ -1,14 +1,23 @@
 # 交接说明
 
-> 更新：2026-12-15（P07-002）｜ 线上 `0.7.2`（Version `e73d7a36-b836-44be-b5b8-a479ccc91033`）｜ 架构基线 ARCH-001 V1.0
+> 更新：2026-12-16（P08-001 基线核对）｜ 线上 `0.8.0`｜ `main` HEAD `6f609eb`｜ 架构基线 ARCH-001 V1.0 + V2 十二页矩阵
 
 ## 1. 当前系统
 
 - 生产：<https://ai-1.sorilo-uk.com/>
 - MCP：<https://ai-1.sorilo-uk.com/mcp>（POST，Bearer；GET 405）
-- 健康检查：`/api/health` → `version=0.7.2`、`database=ok`
-- Worker：`ai-1`；D1：`ai-1-db`（生产）/ `ai-1-test-db`（测试）
+- 健康检查：`/api/health` → `version=0.8.0`、`database=ok`
+- Worker：`ai-1`；D1：`ai-1-db`（生产）/ `ai-1-test-db`（测试）；迁移：`0011`（共 11 个）
 - GitHub：`zhangshuaibing01/AI-1`，`main`
+- Cron：`*/15 * * * *`（任务调度）＋ `15 1 * * *`（每日运营同步，默认关闭）
+
+## 1.1 0.8.0 现状（2026-12-16 核对）
+
+- 统一十二项业务导航：`public/workspace.js`；登录后入口 `/`，旧 `/studio/N.html` 302 到正式路由，`/studio/*.js` 410，原型归档 `00_PROJECT/studio-archive`。
+- V2 第一批 / 第二批已合入 `main`：`src/live-identity.ts`（`selectLiveRow` / `completeSum` / `usablePage`）；产品详情按需读取广告 / 关键词与贡献毛利、90 天库存情景（`public/scenario-math.js`）；计划重算生成新版本不覆盖旧版。
+- 生产验证：CI `6f609eb` success；`Verify live ai-1 0.8.0`（`deploy/ai1-080-6f609eb` / `e2c15b3`）success。
+- 接手必读：[37_P08-001 基线报告](37_P08-001_BASELINE_REPORT.md)、[38_P08-002 十二页审计矩阵](38_P08-002_12PAGE_AUDIT.md)、[39_P08-003 真实数据检查](39_P08-003_REAL_DATA_CHECK.md)、[40_P08-004 MCP 权限复核](40_P08-004_MCP_PERMISSION_CHECK.md)。
+- 生产验证长期机制：`.github/workflows/verify-production.yml`（只读、手动触发、无密钥）已随 P08-001 分支提交；主分支仍保留 `deploy.yml` 手动部署流程。
 
 ## 2. 必须知道的架构变化（ARCH-001）
 
