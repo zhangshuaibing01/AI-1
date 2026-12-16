@@ -10,7 +10,7 @@
     ["运营记录","/products?view=logs"],
     ["任务与巡检","/intel#tasks"],
     ["运营知识库","/intel#knowledge"],
-    ["AI 智能中心","/intel#assistant"],
+    ["AI智能中心","/intel#assistant"],
     ["软件对接中心","/#/integrations","integrations"]
   ];
   const menu=document.getElementById("nav");
