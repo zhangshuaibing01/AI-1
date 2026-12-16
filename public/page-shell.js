@@ -137,6 +137,11 @@
     if (oldShell) {
       var oldMain = oldShell.querySelector(".main");
       if (oldMain) content.appendChild(oldMain);
+      // 保留旧侧栏/遮罩为隐藏兼容节点：旧 app.js 的路由与侧栏事件仍会访问 #sidebar / #bg-mask。
+      ["#sidebar", "#bg-mask"].forEach(function (sel) {
+        var keep = oldShell.querySelector(sel);
+        if (keep) compat.appendChild(keep);
+      });
       oldShell.remove();
       document.querySelectorAll(".mobile-bar").forEach(function (n) { n.remove(); });
     } else {
@@ -238,7 +243,6 @@
     var old = document.getElementById("ps-page-head");
     if (old) old.remove();
     var head = el("section", "ps-page-head");
-    head.id = "ps-page-hero";
     head.id = "ps-page-head";
     head.dataset.pageId = page.id;
     head.innerHTML = '<h2>' + page.id + " " + esc(page.name) + '</h2><p>' + esc(page.sections.join(" · ")) + "</p>";
@@ -269,6 +273,7 @@
   function renderContext() {
     var box = document.getElementById("ps-context-fields");
     if (!box) return;
+    var page = pageById(state.pageId);
     var s = selectedStore();
     var scopeInfo = getScope();
     var storeOptions = '<option value="">请选择店铺</option>' + state.stores.map(function (x) {
