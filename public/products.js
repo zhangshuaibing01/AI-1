@@ -189,7 +189,7 @@
 
   window.addEventListener("ai1:scope-changed", function () {
     var shellScope = window.AI1PageShell ? window.AI1PageShell.getScope() : null;
-    var id = shellScope && shellScope.store ? shellScope.store.store_id : "";
+    var id = shellScope && shellScope.ok ? shellScope.scope.store_id : "";
     selectStore(id);
     if (id) loadProducts(true).catch(function () {});
   });
@@ -532,3 +532,4 @@
     })
     .catch(function (e) { banner(e.message, "error"); });
 })();
+
