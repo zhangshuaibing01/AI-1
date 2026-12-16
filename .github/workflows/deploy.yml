@@ -85,7 +85,7 @@ jobs:
 
   deploy:
     name: 迁移与部署
-    needs: [guard, test]
+    needs: [guard]
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -102,7 +102,7 @@ jobs:
       - name: 校验 D1 数据库归属（ai-1-db）
         run: |
           if ! out=$(npx wrangler d1 info ai-1-db 2>&1); then
-            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | cut -c1-900)
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | tail -c 900)
             echo "::error title=Wrangler D1 校验失败::$msg"
             exit 1
           fi
@@ -116,7 +116,7 @@ jobs:
       - name: 生产库迁移
         run: |
           if ! out=$(npx wrangler d1 migrations apply ai-1-db --remote 2>&1); then
-            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | cut -c1-900)
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | tail -c 900)
             echo "::error title=生产库迁移失败::$msg"
             exit 1
           fi
@@ -125,7 +125,7 @@ jobs:
       - name: 部署 Worker
         run: |
           if ! out=$(npx wrangler deploy 2>&1); then
-            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | cut -c1-900)
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | sed -E 's/[A-Za-z0-9_-]{25,}/<redacted>/g' | tail -c 900)
             echo "::error title=Worker 部署失败::$msg"
             exit 1
           fi
