@@ -172,16 +172,27 @@
       state.stores = d.stores || [];
       state.tags = d.tags || [];
       state.stats = d.stats || {};
-      if (state.storeId && !state.stores.some(function (s) { return s.store_id === state.storeId; })) {
+      var shellScope = window.AI1PageShell ? window.AI1PageShell.getScope() : null;
+      var shellStore = shellScope && shellScope.store ? shellScope.store.store_id : "";
+      if (shellScope && !shellScope.ok && !shellStore) {
+        if (state.storeId) selectStore(null);
+      } else if (shellStore) {
+        state.storeId = shellStore;
+      } else if (state.storeId && !state.stores.some(function (s) { return s.store_id === state.storeId; })) {
         selectStore(null);
-      } else if (!state.storeId && state.stores.length && !scopeVersion) {
-        state.storeId = state.stores[0].store_id;
       }
       renderStores();
       renderTagFilter();
       renderStats();
     });
   }
+
+  window.addEventListener("ai1:scope-changed", function () {
+    var shellScope = window.AI1PageShell ? window.AI1PageShell.getScope() : null;
+    var id = shellScope && shellScope.ok ? shellScope.scope.store_id : "";
+    selectStore(id);
+    if (id) loadProducts(true).catch(function () {});
+  });
 
   function renderTagFilter() {
     var sel = document.getElementById("tag-filter");
@@ -521,3 +532,4 @@
     })
     .catch(function (e) { banner(e.message, "error"); });
 })();
+

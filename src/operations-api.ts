@@ -4,6 +4,7 @@
 import * as ops from "./operations";
 import * as products from "./products";
 import type { Env } from "./types";
+import { guardProductScope, guardStoreScope } from "./scope-auth";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -24,9 +25,20 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
   const method = request.method.toUpperCase();
   const q = url.searchParams;
 
+  async function guardProduct(productId: string): Promise<Response | null> {
+    if (!productId) return fail(400, "PRODUCT_REQUIRED", "缺少 product_id");
+    const pg = await guardProductScope(env, request, productId);
+    return pg.blocked;
+  }
+  async function guardStore(storeId: string): Promise<Response | null> {
+    if (!storeId) return fail(400, "STORE_REQUIRED", "缺少 store_id");
+    return guardStoreScope(env, request, { store_id: storeId });
+  }
+
   if (path === "/api/operations/product-options" && method === "GET") {
     const storeId = q.get("store_id") || "";
     if (!storeId) return ok({ items: [] });
+    const sb = await guardStore(storeId); if (sb) return sb;
     const kw = (q.get("q") || "").trim();
     const like = `%${kw}%`;
     const { results } = await env.DB
@@ -78,6 +90,7 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
     }
     const productId = String(b.product_id || "");
     if (!productId) return fail(400, "PRODUCT_REQUIRED", "缺少 product_id");
+    const pb = await guardProduct(productId); if (pb) return pb;
     const forecast = await ops.computeForecast(env, productId, Number(b.period || 14));
     return ok({ forecast });
   }
@@ -85,6 +98,7 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
   const nameMatch = path.match(/^\/api\/operations\/product\/([A-Za-z0-9_]+)\/name$/);
   if (nameMatch && (method === "PATCH" || method === "PUT")) {
     const b = await bodyOf(request);
+    const pb = await guardProduct(nameMatch[1]); if (pb) return pb;
     try {
       await ops.updateDisplayName(env, nameMatch[1], String(b.name ?? ""));
       return ok({ updated: true, display_name: String(b.name ?? "").trim() || null });
@@ -95,6 +109,7 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
 
   const detailMatch = path.match(/^\/api\/operations\/product\/([A-Za-z0-9_]+)$/);
   if (detailMatch && method === "GET") {
+    const pb = await guardProduct(detailMatch[1]); if (pb) return pb;
     const period = Number(q.get("period") || 14);
     const detail = await ops.getProductDetail(env, detailMatch[1], period);
     if (!detail) return fail(404, "PRODUCT_NOT_FOUND", "产品不存在");
@@ -104,6 +119,8 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
   if (path === "/api/operations/calendar" && method === "GET") {
     const from = q.get("from") || "";
     const to = q.get("to") || from;
+    if (q.get("store_id")) { const sb = await guardStore(q.get("store_id") as string); if (sb) return sb; }
+    if (q.get("product_id")) { const pb = await guardProduct(q.get("product_id") as string); if (pb) return pb; }
     try {
       const items = await ops.listCalendar(env, {
         from,
@@ -122,6 +139,8 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
 
   if (path === "/api/operations/calendar" && method === "POST") {
     const b = await bodyOf(request);
+    const gb = b.product_id ? await guardProduct(String(b.product_id)) : await guardStore(String(b.store_id || ""));
+    if (gb) return gb;
     try {
       const id = await ops.createEvent(env, {
         store_id: String(b.store_id || ""),
@@ -159,12 +178,15 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
   if (path === "/api/operations/price-plans" && method === "GET") {
     const productId = q.get("product_id") || "";
     if (!productId) return fail(400, "PRODUCT_REQUIRED", "缺少 product_id");
+    const pb = await guardProduct(productId); if (pb) return pb;
     const { results } = await env.DB.prepare("SELECT * FROM product_price_plans WHERE product_id=? ORDER BY start_date DESC").bind(productId).all();
     return ok({ items: results ?? [] });
   }
 
   if (path === "/api/operations/price-plans" && method === "POST") {
     const b = await bodyOf(request);
+    const gb = b.product_id ? await guardProduct(String(b.product_id)) : await guardStore(String(b.store_id || ""));
+    if (gb) return gb;
     try {
       const r = await ops.createPricePlan(env, {
         store_id: String(b.store_id || ""),
@@ -197,11 +219,14 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
   if (path === "/api/operations/logs" && method === "GET") {
     const productId = q.get("product_id") || "";
     if (!productId) return fail(400, "PRODUCT_REQUIRED", "缺少 product_id");
+    const pb = await guardProduct(productId); if (pb) return pb;
     return ok({ items: await ops.listLogs(env, productId, Number(q.get("limit") || 50)) });
   }
 
   if (path === "/api/operations/logs" && method === "POST") {
     const b = await bodyOf(request);
+    const gb = b.product_id ? await guardProduct(String(b.product_id)) : await guardStore(String(b.store_id || ""));
+    if (gb) return gb;
     try {
       const id = await ops.createLog(env, {
         store_id: String(b.store_id || ""),
@@ -245,22 +270,27 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
 
   const invHistoryMatch = path.match(/^\/api\/operations\/inventory\/([A-Za-z0-9_]+)\/history$/);
   if (invHistoryMatch && method === "GET") {
+    const pb = await guardProduct(invHistoryMatch[1]); if (pb) return pb;
     return ok({ items: await ops.inventoryHistory(env, invHistoryMatch[1], Number(q.get("days") || 30)) });
   }
 
   const invMatch = path.match(/^\/api\/operations\/inventory\/([A-Za-z0-9_]+)$/);
   if (invMatch && method === "GET") {
+    const pb = await guardProduct(invMatch[1]); if (pb) return pb;
     return ok({ forecast: await ops.computeForecast(env, invMatch[1], Number(q.get("period") || 14)) });
   }
 
   if (path === "/api/operations/competitors" && method === "GET") {
     const productId = q.get("product_id") || "";
     if (!productId) return fail(400, "PRODUCT_REQUIRED", "缺少 product_id");
+    const pb = await guardProduct(productId); if (pb) return pb;
     return ok({ items: await ops.listCompetitors(env, productId) });
   }
 
   if (path === "/api/operations/competitors" && method === "POST") {
     const b = await bodyOf(request);
+    const gb = b.product_id ? await guardProduct(String(b.product_id)) : await guardStore(String(b.store_id || ""));
+    if (gb) return gb;
     try {
       const r = await ops.addCompetitor(env, {
         asin: String(b.asin || ""),
@@ -279,6 +309,7 @@ export async function handleOperationsApi(request: Request, env: Env, url: URL):
 
   const compHistoryMatch = path.match(/^\/api\/operations\/competitors\/([A-Za-z0-9_]+)\/history$/);
   if (compHistoryMatch && method === "GET") {
+    if (q.get("product_id")) { const pb = await guardProduct(q.get("product_id") as string); if (pb) return pb; }
     return ok({ history: await ops.competitorHistory(env, compHistoryMatch[1], Number(q.get("days") || 30), q.get("product_id") || "") });
   }
 

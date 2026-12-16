@@ -4,6 +4,7 @@
  */
 import * as products from "./products";
 import type { Env } from "./types";
+import { guardProductScope, guardStoreScope, listAuthorizedStoreKeys } from "./scope-auth";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -19,10 +20,34 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
   const q = url.searchParams;
 
   if (path === "/api/products/overview" && method === "GET") {
+    const allowed = await listAuthorizedStoreKeys(env);
+    const allStores = await products.listStores(env);
+    const stores = allStores.filter((s) => allowed.some((a) => a.store_id === s.store_id && a.integration_key === (s as any).integration_key));
+    let stats: Record<string, number> = { parents: 0, children: 0, standalone: 0, pending: 0, products: 0, parent_with_fnsku: 0 };
+    if (allowed.length) {
+      try {
+        const conds = allowed.map(() => "(integration_key = ? AND store_id = ?)").join(" OR ");
+        const binds: unknown[] = [];
+        allowed.forEach((a) => binds.push(a.integration_key, a.store_id));
+        const row = await env.DB.prepare(
+          `SELECT SUM(CASE WHEN node_type = 'parent' AND is_active = 1 THEN 1 ELSE 0 END) AS parents,
+                  SUM(CASE WHEN node_type = 'child' AND is_active = 1 THEN 1 ELSE 0 END) AS children,
+                  SUM(CASE WHEN node_type = 'standalone' AND is_active = 1 THEN 1 ELSE 0 END) AS standalone,
+                  SUM(CASE WHEN node_type = 'pending' AND is_active = 1 THEN 1 ELSE 0 END) AS pending,
+                  SUM(CASE WHEN node_type != 'parent' AND is_active = 1 THEN 1 ELSE 0 END) AS products,
+                  SUM(CASE WHEN node_type = 'parent' AND is_active = 1 AND fnsku IS NOT NULL AND fnsku != '' THEN 1 ELSE 0 END) AS parent_with_fnsku
+             FROM product_catalog WHERE (${conds})`
+        ).bind(...binds).first<Record<string, number>>();
+        stats = {
+          parents: Number(row?.parents ?? 0), children: Number(row?.children ?? 0), standalone: Number(row?.standalone ?? 0),
+          pending: Number(row?.pending ?? 0), products: Number(row?.products ?? 0), parent_with_fnsku: Number(row?.parent_with_fnsku ?? 0)
+        };
+      } catch { /* fail-closed stats remain zero */ }
+    }
     return ok({
-      stores: await products.listStores(env),
+      stores,
       tags: await products.listTags(env),
-      stats: await products.stats(env),
+      stats,
       integration: { key: products.INTEGRATION_KEY, name: "领星 MCP", source_tool: "erp_listing" }
     });
   }
@@ -45,6 +70,8 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
     }
     const storeId = (body.store_id || "").trim();
     if (!storeId) return fail(400, "STORE_REQUIRED", "缺少 store_id");
+    const scopeBlocked = await guardStoreScope(env, request, { store_id: storeId });
+    if (scopeBlocked) return scopeBlocked;
     const offset = Number(body.offset ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || (offset > 0 && !body.job_id)) {
       return fail(400, "SYNC_OFFSET_INVALID", "分页位置或任务编号无效");
@@ -107,6 +134,8 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
 
   const childrenMatch = path.match(/^\/api\/products\/([A-Za-z0-9_]+)\/children$/);
   if (childrenMatch && method === "GET") {
+    const pg = await guardProductScope(env, request, childrenMatch[1]);
+    if (pg.blocked) return pg.blocked;
     const offset = Math.max(0, Number(q.get("offset") ?? 0));
     const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 100)));
     return ok(await products.listChildren(env, childrenMatch[1], offset, limit));
@@ -118,6 +147,8 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
     const tagId = assignMatch[2] || "";
     const product = await products.getProduct(env, productId);
     if (!product) return fail(404, "PRODUCT_NOT_FOUND", "产品不存在");
+    const pg = await guardProductScope(env, request, productId);
+    if (pg.blocked) return pg.blocked;
     if (method === "POST" && !tagId) {
       let body: { tag_id?: string } = {};
       try {
@@ -139,12 +170,16 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
   if (detailMatch && method === "GET") {
     const row = await products.getProduct(env, detailMatch[1]);
     if (!row) return fail(404, "PRODUCT_NOT_FOUND", "产品不存在");
+    const pg = await guardProductScope(env, request, detailMatch[1]);
+    if (pg.blocked) return pg.blocked;
     return ok({ product: row });
   }
 
   if (path === "/api/products" && method === "GET") {
     const storeId = (q.get("store_id") || "").trim();
     if (!storeId) return fail(400, "STORE_REQUIRED", "请先选择店铺");
+    const scopeBlocked = await guardStoreScope(env, request, { store_id: storeId });
+    if (scopeBlocked) return scopeBlocked;
     const offset = Math.max(0, Number(q.get("offset") ?? 0));
     const limit = Math.min(100, Math.max(1, Number(q.get("limit") ?? 50)));
     const result = await products.listTopProducts(env, storeId, {

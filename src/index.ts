@@ -8,6 +8,7 @@
  */
 
 import { handleApi } from "./api";
+import { handleModelsApi } from "./models-api";
 import { handleMcpRequest } from "./gateway";
 import { runDailySync } from "./operations-sync";
 import { runDueTasks } from "./intelligence";
@@ -15,7 +16,12 @@ import { readSession } from "./auth";
 import { redirect, SECURITY_HEADERS } from "./http";
 import type { Env } from "./types";
 
-const PUBLIC_ASSET_PREFIXES = ["/workspace.js", "/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js", "/products.js", "/product.js", "/calendar.js", "/intel.js"];
+const PUBLIC_ASSET_PREFIXES = [
+  "/workspace.js", "/styles.css", "/app.js", "/login.js", "/setup.js", "/favicon.svg", "/ai.js",
+  "/products.js", "/product.js", "/calendar.js", "/intel.js", "/model-config.js",
+  "/page-shell.css", "/page-shell.js", "/product-catalog.js", "/page-workspaces.js",
+  "/product-context.js", "/data-status.js", "/overview-workbench.js", "/integrations-sections.js"
+];
 const PUBLIC_PAGES = ["/login", "/login.html", "/setup", "/setup.html"];
 
 function withSecurityHeaders(response: Response): Response {
@@ -36,6 +42,7 @@ async function serveAsset(request: Request, env: Env, pathname: string): Promise
   if (pathname === "/product") target = "/product.html";
   if (pathname === "/calendar") target = "/calendar.html";
   if (pathname === "/intel") target = "/intel.html";
+  if (pathname === "/model-config") target = "/model-config.html";
   const assetUrl = new URL(request.url);
   assetUrl.pathname = target;
   const assetRequest = new Request(assetUrl.toString(), request);
@@ -52,6 +59,11 @@ export default {
     const pathname = url.pathname;
 
     try {
+      // P08-005-A：内置模型网关（模型配置 / 连接测试 / 对话 / 用量预算 / 归属检查）
+      if (pathname === "/api/models" || pathname.startsWith("/api/models/")) {
+        return withSecurityHeaders(await handleModelsApi(request, env, url));
+      }
+
       if (pathname.startsWith("/api/")) {
         return withSecurityHeaders(await handleApi(request, env, url));
       }
@@ -110,6 +122,9 @@ export default {
       }
       if (pathname === "/intel" || pathname === "/intel.html") {
         return withSecurityHeaders(await serveAsset(request, env, "/intel.html"));
+      }
+      if (pathname === "/model-config" || pathname === "/model-config.html") {
+        return withSecurityHeaders(await serveAsset(request, env, "/model-config.html"));
       }
 
       const assetResponse = await env.ASSETS.fetch(request);

@@ -16,6 +16,17 @@
 - 领星代理入口自 P07-002（0.7.2）起对全部外部 MCP 身份下线；领星经营数据由豆包直接调用自身领星 MCP，AI-1 MCP 只提供 AI-1 内部业务工具。
 - 基线核对见 [37_P08-001](00_PROJECT/37_P08-001_BASELINE_REPORT.md)，十二页功能审计矩阵见 [38_P08-002](00_PROJECT/38_P08-002_12PAGE_AUDIT.md)。
 
+## 十二页页面架构永久规范（P08-UI-001，2026-12-16 生效）
+
+后续所有 AI 与开发者必须按顺序阅读：**全局开发规范 → 十二页页面架构及功能/数据契约 → 当前任务、进度与业务源码**。未经用户明确授权，不得改变一级页面位置、功能归属及数据来源。
+
+- [42 页面架构与位置规范](00_PROJECT/42_P08-UI-001_PAGE_ARCHITECTURE.md) · [43 功能归属矩阵](00_PROJECT/43_P08-UI-001_FEATURE_OWNERSHIP.md) · [44 数据需求与数据源矩阵](00_PROJECT/44_P08-UI-001_DATA_MATRIX.md)
+- [45 统一产品上下文规范](00_PROJECT/45_P08-UI-001_PRODUCT_CONTEXT_SPEC.md) · [46 数据对象及业务所有权规范](00_PROJECT/46_P08-UI-001_DATA_OWNERSHIP_SPEC.md) · [47 跨页面联动及运营闭环规范](00_PROJECT/47_P08-UI-001_CROSS_PAGE_CLOSURE.md)
+- [48 前端布局与公共组件规范](00_PROJECT/48_P08-UI-001_FRONTEND_LAYOUT_COMPONENTS.md) · [49 页面验收标准](00_PROJECT/49_P08-UI-001_ACCEPTANCE_CRITERIA.md) · [50 逐项实现矩阵](00_PROJECT/50_P08-UI-001_IMPLEMENTATION_MATRIX.md)
+- 机器可读页面注册表：[`00_PROJECT/page-registry.json`](00_PROJECT/page-registry.json)（涵盖 page_id / page_name / navigation_order / canonical_route / legacy_routes / layout_type / product_context_required / section_ids / feature_ids / required_data / data_sources / owned_entities / permissions / related_pages / acceptance_requirements）
+
+固定十二页：01 运营工作台、02 产品运营中心、03 运营节奏与计划、04 市场与竞品、05 关键词与广告、06 价格与利润、07 库存与货件、08 运营记录、09 任务与巡检、10 运营知识库、11 AI 智能中心、12 软件对接中心。
+
 ## 纯云端架构声明
 
 本项目所有资产、运行环境、配置、密钥、数据与日志均保存在云端：
@@ -94,7 +105,7 @@
 
 ## 新 AI 接手指南
 
-请严格按顺序阅读：`README.md` → `AGENTS.md` → [00_START_HERE](00_PROJECT/00_START_HERE.md) → [11_CLOUD_ONLY_POLICY](00_PROJECT/11_CLOUD_ONLY_POLICY.md) → [12_SECURITY_POLICY](00_PROJECT/12_SECURITY_POLICY.md) → [02_REQUIREMENTS](00_PROJECT/02_REQUIREMENTS.md) → [03_ARCHITECTURE](00_PROJECT/03_ARCHITECTURE.md) → [05_PROGRESS](00_PROJECT/05_PROGRESS.md) → [06_TASKS](00_PROJECT/06_TASKS.md) → [09_HANDOVER](00_PROJECT/09_HANDOVER.md)。
+请严格按顺序阅读：`README.md` → `AGENTS.md` → [00_START_HERE](00_PROJECT/00_START_HERE.md) → [42 页面架构](00_PROJECT/42_P08-UI-001_PAGE_ARCHITECTURE.md) 与 43–50 契约及 `page-registry.json` → [11_CLOUD_ONLY_POLICY](00_PROJECT/11_CLOUD_ONLY_POLICY.md) → [12_SECURITY_POLICY](00_PROJECT/12_SECURITY_POLICY.md) → [02_REQUIREMENTS](00_PROJECT/02_REQUIREMENTS.md) → [03_ARCHITECTURE](00_PROJECT/03_ARCHITECTURE.md) → [05_PROGRESS](00_PROJECT/05_PROGRESS.md) → [06_TASKS](00_PROJECT/06_TASKS.md) → [09_HANDOVER](00_PROJECT/09_HANDOVER.md)。
 
 不得依赖任何历史聊天记录作为项目上下文。
 
@@ -115,7 +126,7 @@
 
 ## 项目管理入口
 
-[需求](00_PROJECT/02_REQUIREMENTS.md) · [架构](00_PROJECT/03_ARCHITECTURE.md) · [路线图](00_PROJECT/04_ROADMAP.md) · [进度](00_PROJECT/05_PROGRESS.md) · [任务](00_PROJECT/06_TASKS.md) · [决策](00_PROJECT/07_DECISIONS.md) · [对接登记](00_PROJECT/08_INTEGRATION_REGISTRY.md) · [交接](00_PROJECT/09_HANDOVER.md) · [验收](00_PROJECT/10_ACCEPTANCE.md) · [资源登记](00_PROJECT/13_RESOURCE_REGISTRY.md)
+[需求](00_PROJECT/02_REQUIREMENTS.md) · [架构](00_PROJECT/03_ARCHITECTURE.md) · [路线图](00_PROJECT/04_ROADMAP.md) · [进度](00_PROJECT/05_PROGRESS.md) · [任务](00_PROJECT/06_TASKS.md) · [决策](00_PROJECT/07_DECISIONS.md) · [对接登记](00_PROJECT/08_INTEGRATION_REGISTRY.md) · [交接](00_PROJECT/09_HANDOVER.md) · [验收](00_PROJECT/10_ACCEPTANCE.md) · [资源登记](00_PROJECT/13_RESOURCE_REGISTRY.md) · [页面架构永久规范](00_PROJECT/42_P08-UI-001_PAGE_ARCHITECTURE.md) · [页面注册表](00_PROJECT/page-registry.json)
 
 ## AI 智能账号与 MCP 网关（P03-001）
 
