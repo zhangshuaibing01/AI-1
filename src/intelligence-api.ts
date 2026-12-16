@@ -3,6 +3,7 @@
  */
 import * as intel from "./intelligence";
 import type { Env } from "./types";
+import { guardProductScope, guardStoreScope } from "./scope-auth";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -32,10 +33,14 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
     }
 
     if (path === "/api/intel/products" && method === "GET") {
+      const scStore = String(q.get("store_id") || request.headers.get("x-ai1-store-id") || "").trim();
+      if (!scStore) return fail(403, "STORE_REQUIRED", "请先选择已授权店铺与业务主体");
+      const sb = await guardStoreScope(env, request, { store_id: scStore });
+      if (sb) return sb;
       const kw = (q.get("q") || "").trim(); const like = `%${kw}%`;
       const { results } = await env.DB.prepare(
-        `SELECT id,store_id,node_type,display_name,sku,asin,fnsku FROM product_catalog WHERE is_active=1${kw ? " AND (display_name LIKE ? OR sku LIKE ? OR asin LIKE ? OR fnsku LIKE ?)" : ""} ORDER BY display_name IS NULL, display_name, asin LIMIT 80`
-      ).bind(...(kw ? [like, like, like, like] : [])).all();
+        `SELECT id,store_id,node_type,display_name,sku,asin,fnsku FROM product_catalog WHERE is_active=1 AND store_id = ?${kw ? " AND (display_name LIKE ? OR sku LIKE ? OR asin LIKE ? OR fnsku LIKE ?)" : ""} ORDER BY display_name IS NULL, display_name, asin LIMIT 80`
+      ).bind(scStore, ...(kw ? [like, like, like, like] : [])).all();
       return ok({ items: results ?? [] });
     }
 
@@ -125,15 +130,23 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
     if (path === "/api/intel/live/product" && method === "GET") {
       const pid = String(q.get("product_id") || "").trim();
       if (!pid) return fail(400, "PRODUCT_REQUIRED", "缺少产品");
+      const pg = await guardProductScope(env, request, pid);
+      if (pg.blocked) return pg.blocked;
       const include = (q.get("include") || "").split(",").map((x) => x.trim()).filter(Boolean);
       const snap = await intel.fetchLiveForProduct(env, pid, include.length ? include : undefined);
       return snap ? ok({ snapshot: snap }) : fail(404, "PRODUCT_OR_ASIN_NOT_FOUND", "产品或 ASIN 不存在");
     }
-    if (path === "/api/intel/plans" && method === "GET") return ok({ plans: await intel.listPlans(env, q.get("product_id") || undefined) });
+    if (path === "/api/intel/plans" && method === "GET") {
+      if (q.get("product_id")) { const pb = await guardProductScope(env, request, q.get("product_id") as string); if (pb.blocked) return pb.blocked; }
+      return ok({ plans: await intel.listPlans(env, q.get("product_id") || undefined) });
+    }
     const planMatch = path.match(/^\/api\/intel\/plans\/([A-Za-z0-9_]+)$/);
     if (planMatch && method === "GET") {
       const plan = await intel.getPlan(env, planMatch[1]);
-      return plan ? ok({ plan }) : fail(404, "PLAN_NOT_FOUND", "计划不存在");
+      if (!plan) return fail(404, "PLAN_NOT_FOUND", "计划不存在");
+      const pid = String((plan as any).product_id || (plan as any).plan?.product_id || "");
+      if (pid) { const pb = await guardProductScope(env, request, pid); if (pb.blocked) return pb.blocked; }
+      return ok({ plan });
     }
     const confirmMatch = path.match(/^\/api\/intel\/plans\/([A-Za-z0-9_]+)\/confirm$/);
     if (confirmMatch && method === "POST") return ok({ result: await intel.confirmPlan(env, confirmMatch[1]) });
