@@ -1,0 +1,49 @@
+name: Release ai-1 0.8.0
+on:
+  push:
+    branches: [deploy/ai1-080-6f609eb]
+permissions:
+  contents: read
+concurrency: deploy-production
+jobs:
+  publish:
+    if: github.repository == 'zhangshuaibing01/AI-1'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6f609eb1f6fce446c35c8616b741eeee43deccd4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          test ! -d public/studio
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Confirm current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/zhangshuaibing01/AI-1/commits/main --jq .sha)" = "$(git rev-parse HEAD)"
+      - name: Publish ai-1 without schema changes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler@4 deploy --keep-vars --var APP_VERSION:0.8.0 --var APP_ENV:production
+      - name: Confirm release, D1 health and retired pages
+        run: |
+          site=https://ai-1.sorilo-uk.com
+          for attempt in {1..12}; do
+            if curl -fsS "$site/api/health" | jq -e '.version=="0.8.0" and .service=="ai-1" and .database=="ok"'; then break; fi
+            sleep 5
+          done
+          curl -fsS "$site/api/health" | jq -e '.version=="0.8.0" and .database=="ok"'
+          curl -fsS "$site/workspace.js" | grep -q '运营工作台'
+          for n in {1..12}; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/studio/$n.html")" = 302
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/studio/$n.js")" = 410
+          done
+          echo 'Verified ai-1 0.8.0, database and 12 retired pages'
