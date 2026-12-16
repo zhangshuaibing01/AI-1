@@ -4,9 +4,17 @@
 
 - GitHub 仓库：<https://github.com/zhangshuaibing01/AI-1>
 - 线上管理后台：<https://ai-1.sorilo-uk.com/>
-- 当前版本：`0.6.0`
-- 当前阶段：P06-001 AI 智能运营中枢（任务中心 / 巡检中心 / AI 助手 / 运营知识库）
+- 当前版本：`0.8.0`（2026-12-16，`main` HEAD `6f609eb`）
+- 当前阶段：十二页统一业务工作台（V2 第一批 / 第二批已合入 `main`）
 - 系统语言：简体中文
+
+## 当前状态（2026-12-16，0.8.0）
+
+- 生产 `https://ai-1.sorilo-uk.com` 运行 `0.8.0`，`/api/health` → `database=ok`。
+- 统一十二项业务导航（`public/workspace.js`）：运营工作台 / 产品运营中心 / 运营节奏与计划 / 市场与竞品 / 关键词与广告 / 价格与利润 / 库存与货件 / 运营记录 / 任务与巡检 / 运营知识库 / AI 智能中心 / 软件对接中心。
+- 旧 `/studio/N.html` 设计预览已下线并 302 跳转正式路由，`/studio/*.js` 返回 410；原型归档在 `00_PROJECT/studio-archive`。
+- 领星代理入口自 P07-002（0.7.2）起对全部外部 MCP 身份下线；领星经营数据由豆包直接调用自身领星 MCP，AI-1 MCP 只提供 AI-1 内部业务工具。
+- 基线核对见 [37_P08-001](00_PROJECT/37_P08-001_BASELINE_REPORT.md)，十二页功能审计矩阵见 [38_P08-002](00_PROJECT/38_P08-002_12PAGE_AUDIT.md)。
 
 ## 纯云端架构声明
 
@@ -74,13 +82,15 @@
 - 审计日志与连接测试记录（脱敏）。
 - GitHub Actions CI（类型检查、单元测试、安全审计、密钥扫描、构建验证）。
 
-## 当前未完成（明确标注）
+## 当前未完成（2026-12-16 核对）
 
-- 管理员密码初始化需用户在 Cloudflare Dashboard 设置 `SETUP_TOKEN` 后完成（见 [运维手册](10_MANUALS/CLOUD_OPERATIONS.md)）。
-- 领先 MCP、SIF、AI 模型：无官方接口规范，适配器未实现，状态恒为「待适配」。
-- 自动化工作流引擎、AI 智能体运行能力：仅建立结构与入口。
-- 定时健康检查、告警通知、R2 备份：暂未建设。
-- 集成测试 / E2E 测试：已建立目录，测试用例待补充。
+- 十二页业务审计矩阵已建立（`38_P08-002_12PAGE_AUDIT.md`）；各页真实数据与生产验收缺口按页登记，不得将历史功能说明当作验收结论。
+- 豆包云端自定义 MCP 连接器受官方个人版限制：连接器与凭证仍在本地客户端，云端任务无法直接调用 AI-1 MCP（P07-002 结论）。
+- 生产知识库为空（文档 / 规则 / 分块均为 0）；生产计划 / 任务为 0；双 MCP 生产端到端未执行。
+- AI 助手当前为规则引擎 + 知识检索，未接真实 LLM 模型 API；无模型费用统计、预算与调用审计。
+- 库龄、QA 数据源待接入；多 SKU 数据覆盖、`price_list` 与分页完整性未在真实测试连接验证。
+- 生产四身份 MCP 矩阵与定时任务自动回写未验证（受令牌明文不可回捞、管理员密码在用户侧限制）。
+- 集成测试 / E2E、备份与告警仍待补。
 
 ## 新 AI 接手指南
 
@@ -113,7 +123,7 @@ AI-1 同时是 MCP 客户端与 MCP 服务端：
 
 - 对外网关：`https://ai-1.sorilo-uk.com/mcp`（Streamable HTTP），使用独立连接令牌鉴权。
 - AI 业务权限只有 `Read` / `Write` 两个开关，不按业务类别细分，也不逐个授权工具。
-- 外部 AI 不保存领星密钥，统一由 AI-1 在服务端解密并转发。
+- **P07-002 起**：领星代理工具（`lingxing_help` / `lingxing_search` / `lingxing_action` / `lingxing_approval_status`）与 `ai1_live_product` 已对全部外部 MCP 身份下线，直调返回 `LINGXING_PROXY_DISABLED`；豆包查领星经营数据直接使用自身领星 MCP。
 - 管理入口：后台「AI 智能账号」（`/ai`）。详见 [AI 账号接入](02_INTEGRATIONS/ai-accounts/README.md) 与 [MCP 网关](02_INTEGRATIONS/mcp-gateway/README.md)。
 
 ## 产品资料库（P04-001）

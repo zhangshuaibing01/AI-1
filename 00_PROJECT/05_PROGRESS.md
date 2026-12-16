@@ -1,8 +1,8 @@
 # 项目进度
 
-> 最后更新：2026-12-15（P07-002 领星代理隔离 + 云端连接器核查）
+> 最后更新：2026-12-16（P08-001 基线核对 + 0.8.0 状态对齐）
 >
-> 当前线上版本：`0.7.2` ｜ 当前架构基线：ARCH-001 V1.0 ｜ 最新提交与 CI 以 GitHub `main` HEAD 为准
+> 当前线上版本：`0.8.0` ｜ `main` HEAD：`6f609eb` ｜ 当前架构基线：ARCH-001 V1.0 + V2 十二页矩阵 ｜ 最新提交与 CI 以 GitHub `main` HEAD 为准
 
 ## 总体状态
 
@@ -15,8 +15,8 @@
 | E 云端测试 | 部分完成 | 单元测试 101 项通过（云端执行）；集成 / E2E 用例待补 |
 | F Cloudflare 资源 | 完成 | Worker `ai-1`、D1 `ai-1-db`、`ai-1-test-db`、自定义域 |
 | G 安全初始化 | 完成 | 管理员密码已初始化；`SETUP_TOKEN` 不再作为阻塞项 |
-| H 正式部署 | 完成 | 线上 `0.7.2` |
-| I 验收 | 进行中 | 见 [10_ACCEPTANCE](10_ACCEPTANCE.md) 与 [25_ARCH](25_AI1_ARCHITECTURE_DECISION.md) |
+| H 正式部署 | 完成 | 线上 `0.8.0`（2026-12-16） |
+| I 验收 | 进行中 | 见 [10_ACCEPTANCE](10_ACCEPTANCE.md)、[25_ARCH](25_AI1_ARCHITECTURE_DECISION.md)、[38_P08-002](38_P08-002_12PAGE_AUDIT.md) |
 
 ## 已完成功能
 
@@ -28,16 +28,18 @@
 - 系统设置（改密、会话、非敏感配置导出）
 - 产品资料库、产品运营中心、运营日历、价格计划、运营日志、库存预测、竞品监控
 - 任务中心、巡检中心、AI 助手、知识库、计划版本
-- AI-1 MCP 32 工具（内部 28 + 上游 4），read / write 权限由网关校验
-- CI：类型检查 + 101 项单测 + 安全审计 + 密钥扫描 + 构建
+- 十二项统一业务导航（`public/workspace.js`）；旧设计预览地址已下线并跳转
+- AI-1 MCP 对外可见工具（P07-002 后）：只读账号 14 个、读写账号 27 个；`lingxing_*` 4 个与 `ai1_live_product` 已全身份下线，直调返回 `LINGXING_PROXY_DISABLED`
+- CI：类型检查 + 146 项单测（本地复核通过，另 2 项浏览器用例需 Chrome）+ 安全审计 + 密钥扫描 + 构建
 
-## 线上验证（2026-12-15）
+## 线上验证（2026-12-16）
 
-- `GET /api/health` → 200，`version=0.7.0`，`database=ok`。
-- `/intel`、`/products`、`/calendar` 未登录 → 302。
-- `/mcp` GET → 405（仅 POST）。
+- `GET /api/health` → 200，`version=0.8.0`，`database=ok`。
+- `/`、`/products` 未登录 → 302；`/mcp` GET → 405；匿名 POST `/mcp` → 401。
 - `1122.sorilo-uk.com` → 200，未受影响。
-- 生产 D1：20 巡检（18 active / 2 pending）、25 条数据源能力；产品 1980 条 active。
+- GitHub `main` HEAD `6f609eb` 的 CI success；生产验证 run（`deploy/ai1-080-6f609eb` / `e2c15b3`）success。
+- 本地复核：`npm run typecheck` 通过；`npm test` 15 文件 146 项通过、2 项跳过（浏览器用例）。
+- 生产 D1 业务计数本轮未直连复核（无管理员会话 / D1 凭证）；沿用 2026-12-15 记录：20 巡检（18 active / 2 pending）、产品 1980 条 active。
 
 ## 未完成 / 阻塞
 
@@ -212,3 +214,19 @@
 ## 0.8.0 统一业务入口
 
 上线候选新增统一十二项业务导航，商品工作区使用 view 参数进入详情子页。
+
+## P08-001 基线核对与 0.8.0 正式发布确认（2026-12-16）
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| `main` HEAD | 已确认 | `6f609eb` Release AI-1 0.8.0 unified operations workspace (#1) |
+| 生产 `0.8.0` | 已部署 / 已验证 | `/api/health` → `version=0.8.0`、`database=ok`；CI success；生产验证 run success |
+| 十二项统一导航 | 已上线 | `public/workspace.js`；旧 `/studio/N.html` → 302、`/studio/*.js` → 410 |
+| 文档版本对齐 | 已完成（本分支） | `README.md`、`05`、`09`、`CHANGELOG.md` 版本与现状对齐到 0.8.0；新增 [37_P08-001 基线报告](37_P08-001_BASELINE_REPORT.md) |
+| 生产验证长期机制 | 已提议 | 新增 `.github/workflows/verify-production.yml`（只读、手动触发、无密钥），替代临时分支 `deploy/ai1-080-6f609eb` 上的 `release080.yml` |
+| 十二页功能审计 | 已完成（文档） | 新增 [38_P08-002 审计矩阵](38_P08-002_12PAGE_AUDIT.md) |
+| 真实数据基础检查 | 已完成（静态 + 能力边界） | 新增 [39_P08-003 真实数据检查](39_P08-003_REAL_DATA_CHECK.md)；生产 D1 / 登录态实测待授权 |
+| MCP 与权限复核 | 已完成（代码 + 单测 + 匿名探测） | 新增 [40_P08-004 MCP 权限验证](40_P08-004_MCP_PERMISSION_CHECK.md)；生产四身份实测待令牌 |
+| 本地复核 | 通过 | `npm run typecheck` 通过；`npm test` 146 passed / 2 skipped（浏览器用例需 Chrome） |
+
+**口径**：本轮未修改生产环境、数据库、Secrets 或 Cron，未触发生产部署；所有文档变更通过开发分支 + PR 提交。
