@@ -27,8 +27,42 @@
     { id: "09", name: "任务与巡检", href: "/intel#tasks", sections: ["执行队列", "任务配置", "巡检配置", "AI处理策略", "异常处理", "执行记录"] },
     { id: "10", name: "运营知识库", href: "/intel#knowledge", sections: ["知识管理", "规则管理", "AI知识整理", "审核与版本", "调用记录"] },
     { id: "11", name: "AI智能中心", href: "/intel#assistant", sections: ["AI对话", "AI接入管理", "AI能力配置", "调用策略", "费用与预算", "调用记录"] },
-    { id: "12", name: "软件对接中心", href: "/#/integrations", sections: ["软件接入", "客户与店铺", "数据能力与映射", "接口权限", "测试与运行记录", "模型配置（统一归口）"] }
+    { id: "12", name: "软件对接中心", href: "/#/integrations", sections: ["软件接入", "客户与店铺", "数据能力与映射", "接口权限", "测试与运行记录", "模型配置"] }
   ];
+  // 09-12 二级功能唯一定义：id/label/route/section_id；与 00_PROJECT/page-registry.json 的 subnav 保持镜像，自动化测试强制校验。
+  var SUBNAV = {
+    "09": [
+      { id: "queue", label: "执行队列", route: "/intel#tasks", section_id: "S1_EXECUTION_QUEUE", state: "wired" },
+      { id: "task-config", label: "任务配置", route: "/intel#tasks/config", section_id: "S2_TASK_CONFIG", state: "wired" },
+      { id: "inspections", label: "巡检配置", route: "/intel#inspections", section_id: "S3_INSPECTION_CONFIG", state: "wired" },
+      { id: "strategy", label: "AI处理策略", route: "/intel#strategy", section_id: "S4_AI_STRATEGY", state: "defined" },
+      { id: "exceptions", label: "异常处理", route: "/intel#exceptions", section_id: "S5_EXCEPTION", state: "wired" },
+      { id: "runs", label: "执行记录", route: "/intel#runs", section_id: "S6_RUN_RECORDS", state: "wired" }
+    ],
+    "10": [
+      { id: "knowledge", label: "知识管理", route: "/intel#knowledge", section_id: "S1_KNOWLEDGE", state: "wired" },
+      { id: "rules", label: "规则管理", route: "/intel#knowledge/rules", section_id: "S2_RULES", state: "wired" },
+      { id: "organize", label: "AI知识整理", route: "/intel#knowledge/organize", section_id: "S3_AI_ORGANIZE", state: "wired" },
+      { id: "review", label: "审核与版本", route: "/intel#knowledge/review", section_id: "S4_REVIEW_VERSION", state: "wired" },
+      { id: "calls", label: "调用记录", route: "/intel#knowledge/calls", section_id: "S5_CALL_RECORDS", state: "defined" }
+    ],
+    "11": [
+      { id: "chat", label: "AI对话", route: "/intel#assistant", section_id: "S1_AI_CHAT", state: "wired" },
+      { id: "access", label: "AI接入管理", route: "/ai", section_id: "S2_AI_ACCESS", state: "wired" },
+      { id: "capability", label: "AI能力配置", route: "/intel#assistant/capability", section_id: "S3_CAPABILITY", state: "wired" },
+      { id: "strategy", label: "调用策略", route: "/intel#assistant/strategy", section_id: "S4_CALL_STRATEGY", state: "wired" },
+      { id: "budget", label: "费用与预算", route: "/intel#assistant/budget", section_id: "S5_COST_BUDGET", state: "wired" },
+      { id: "logs", label: "调用记录", route: "/intel#assistant/logs", section_id: "S6_CALL_RECORDS", state: "wired" }
+    ],
+    "12": [
+      { id: "software", label: "软件接入", route: "/#/integrations?section=software", section_id: "S1_SOFTWARE_ACCESS", state: "wired" },
+      { id: "customers", label: "客户与店铺", route: "/#/integrations?section=customers", section_id: "S2_CUSTOMERS_STORES", state: "wired" },
+      { id: "capabilities", label: "数据能力与映射", route: "/#/integrations?section=capabilities", section_id: "S3_CAPABILITY_MAPPING", state: "wired" },
+      { id: "permissions", label: "接口权限", route: "/#/integrations?section=permissions", section_id: "S4_API_PERMISSIONS", state: "wired" },
+      { id: "tests", label: "测试与运行记录", route: "/#/integrations?section=tests", section_id: "S5_TEST_RUN_RECORDS", state: "wired" },
+      { id: "model-config", label: "模型配置", route: "/model-config.html", section_id: "S6_MODEL_CONFIG", state: "wired" }
+    ]
+  };
   var CATALOG_IDS = ["02", "03", "04", "05", "06", "07", "08"];
   var VIEW_TO_PAGE = { competitors: "04", ads: "05", profit: "06", inventory: "07", logs: "08", calendar: "03", profile: "02" };
   var MANAGED_SELECTOR = ".pc-shell,.op-shell,.cal-shell,.intel-shell,.ai-wrap,.mc-wrap,.shell";
@@ -53,12 +87,13 @@
     if (path === "/calendar") return "03";
     if (path === "/ai") return "11";
     if (path === "/intel") {
-      var h = location.hash.replace(/^#/, "");
-      if (h === "knowledge") return "10";
-      if (h === "assistant") return "11";
+      var h = location.hash.replace(/^#/, "").split("?")[0];
+      var root = h.split("/")[0];
+      if (root === "knowledge" || root === "rules") return "10";
+      if (root === "assistant") return "11";
       return "09";
     }
-    if (path === "/" && /^#\/integrations(\/|$)/.test(location.hash)) return "12";
+    if (path === "/" && /^#\/integrations(\/|\?|$)/.test(location.hash)) return "12";
     return "01";
   }
   function pageById(id) {
@@ -97,10 +132,9 @@
     var foot = el("div", "ps-nav-foot");
     foot.innerHTML =
       '<a class="ps-nav-item" href="/#/settings" data-system="settings">⚙ 系统设置</a>' +
-      '<a class="ps-nav-item" href="/#/logs" data-system="logs">▤ 系统运行日志</a>' +
-      '<a class="ps-nav-item" href="/ai" data-system="ai-accounts">◎ AI账号与权限</a>' +
-      '<a class="ps-nav-item" href="/model-config.html" data-system="model-config">◇ 模型API与密钥</a>';
-    var note = el("div", "ps-nav-note", "系统管理与账号安全统一归口，不作为一级业务页面。");
+      '<a class="ps-nav-item" href="/#/settings?section=security" data-system="security">⚿ 系统登录账号与安全</a>' +
+      '<a class="ps-nav-item" href="/#/logs" data-system="logs">▤ 系统运行日志</a>';
+    var note = el("div", "ps-nav-note", "系统层仅保留以上三项；业务功能统一归口 01–12，历史链接保留兼容。");
     nav.append(brand, list, foot, note);
 
     var main = el("div", "ps-main");
@@ -192,15 +226,61 @@
       return '<a class="ps-nav-item' + active + '" href="' + esc(navHref(p)) + '" data-page-id="' + p.id + '"' + (active ? ' aria-current="page"' : "") + '>' +
         '<span class="no">' + p.id + '</span><span>' + esc(p.name) + '</span></a>';
     }).join("");
+    var currentHash = location.hash || "";
     document.querySelectorAll(".ps-nav-foot .ps-nav-item").forEach(function (a) {
-      var p12 = state.pageId === "12" && a.dataset.system === "model-config";
-      a.classList.toggle("active", p12);
+      var active = false;
+      if (location.pathname === "/" || location.pathname === "/index.html") {
+        if (a.dataset.system === "settings") active = /^#\/settings(?![?].*section=security)/.test(currentHash);
+        if (a.dataset.system === "security") active = /^#\/settings\?section=security/.test(currentHash);
+        if (a.dataset.system === "logs") active = /^#\/logs(\/|\?|$)/.test(currentHash);
+      }
+      a.classList.toggle("active", active);
     });
     var page = pageById(state.pageId);
     document.getElementById("ps-page-no").textContent = page.id;
     document.getElementById("ps-page-title").textContent = page.name;
     document.title = page.name + " · AI-1";
     renderSubnav();
+  }
+
+  function currentSubnavId(pageId) {
+    var path = location.pathname.replace(/\.html$/, "");
+    if (pageId === "12") {
+      if (path === "/model-config") return "model-config";
+      var hash = location.hash || "";
+      var m = hash.match(/^#\/integrations\/?(?:\?([^#]*))?/);
+      if (m) {
+        var q = new URLSearchParams(m[1] || "");
+        var sec = q.get("section") || "software";
+        var valid = ["software", "customers", "capabilities", "permissions", "tests"];
+        return valid.indexOf(sec) >= 0 ? sec : "software";
+      }
+      return "software";
+    }
+    if (path === "/ai") return "access";
+    if (path !== "/intel") return "";
+    var raw = (location.hash || "").replace(/^#/, "").split("?")[0] || "tasks";
+    if (raw === "workflows") return pageId === "09" ? "task-config" : "";
+    if (raw === "tasks") return pageId === "09" ? "queue" : "";
+    if (raw === "tasks/config") return pageId === "09" ? "task-config" : "";
+    if (raw === "inspections") return pageId === "09" ? "inspections" : "";
+    if (raw === "strategy") return pageId === "09" ? "strategy" : "";
+    if (raw === "exceptions") return pageId === "09" ? "exceptions" : "";
+    if (raw === "runs") return pageId === "09" ? "runs" : "";
+    if (raw === "knowledge") return pageId === "10" ? "knowledge" : "";
+    if (raw === "knowledge/rules") return pageId === "10" ? "rules" : "";
+    if (raw === "knowledge/organize") return pageId === "10" ? "organize" : "";
+    if (raw === "knowledge/review") return pageId === "10" ? "review" : "";
+    if (raw === "knowledge/calls") return pageId === "10" ? "calls" : "";
+    if (raw === "assistant") return pageId === "11" ? "chat" : "";
+    if (raw === "assistant/capability") return pageId === "11" ? "capability" : "";
+    if (raw === "assistant/strategy") return pageId === "11" ? "strategy" : "";
+    if (raw === "assistant/budget") return pageId === "11" ? "budget" : "";
+    if (raw === "assistant/logs") return pageId === "11" ? "logs" : "";
+    if (pageId === "09") return "queue";
+    if (pageId === "10") return "knowledge";
+    if (pageId === "11") return "chat";
+    return "";
   }
 
   function renderSubnav() {
@@ -210,26 +290,12 @@
     if (["09", "10", "11", "12"].indexOf(page.id) < 0) { box.hidden = true; box.innerHTML = ""; return; }
     box.hidden = false;
     box.setAttribute("aria-label", page.name + "功能分区");
-    var mapping = {
-      "09": [["执行队列", "#tasks"], ["任务配置", "#tasks"], ["巡检配置", "#inspections"], ["AI处理策略", "#assistant"], ["异常处理", "#inspections"], ["执行记录", "#tasks"]],
-      "10": [["知识管理", "#knowledge"], ["规则管理", "#knowledge"], ["AI知识整理", "#knowledge"], ["审核与版本", "#knowledge"], ["调用记录", "#knowledge"]],
-      "11": [["AI对话", "#assistant"], ["AI接入管理", "/ai"], ["AI能力配置", "/model-config.html"], ["调用策略", "/model-config.html"], ["费用与预算", "/model-config.html"], ["调用记录", "/model-config.html"]],
-      "12": [["软件接入", "/#/integrations"], ["客户与店铺", "/#/integrations"], ["数据能力与映射", "/#/integrations"], ["接口权限", "/#/integrations"], ["测试与运行记录", "/#/integrations"], ["模型配置", "/model-config.html"]]
-    };
-    var items = mapping[page.id] || [];
+    var items = SUBNAV[page.id] || [];
+    var activeId = currentSubnavId(page.id);
     box.innerHTML = items.map(function (it) {
-      var active = (location.pathname === "/model-config" && it[1] === "/model-config.html") ||
-        (location.pathname === "/ai" && it[1] === "/ai") ||
-        (location.pathname === "/intel" && it[1] === "#" + (location.hash.slice(1) || "tasks"));
-      if (it[1].charAt(0) === "#") return '<button type="button" data-sub-hash="' + it[1] + '" class="' + (active ? "active" : "") + '">' + esc(it[0]) + "</button>";
-      return '<a href="' + it[1] + '" class="' + (active ? "active" : "") + '">' + esc(it[0]) + "</a>";
+      var active = it.id === activeId;
+      return '<a href="' + esc(it.route) + '" class="ps-subnav-item' + (active ? " active" : "") + '" data-sub-id="' + esc(it.id) + '" data-section-id="' + esc(it.section_id) + '"' + (active ? ' aria-current="page"' : "") + '>' + esc(it.label) + "</a>";
     }).join("");
-    box.onclick = function (e) {
-      var b = e.target.closest("button[data-sub-hash]");
-      if (!b) return;
-      var h = b.dataset.subHash.slice(1);
-      if (location.pathname === "/intel") { location.hash = h; } else { location.href = "/intel#" + h; }
-    };
   }
 
   function renderHero() {
@@ -253,50 +319,101 @@
     var sid = state.scope && state.scope.store_id;
     return state.stores.filter(function (s) { return s.store_id === sid; })[0] || null;
   }
+  function storeMappings(storeId) {
+    return (state.audit.mapped || []).filter(function (m) { return m && m.store_id === storeId; });
+  }
   function mappedEntities(storeId) {
-    var hit = (state.audit.mapped || []).filter(function (m) { return m.store_id === storeId; })[0];
-    return hit && Array.isArray(hit.entity_ids) ? hit.entity_ids : [];
+    var seen = [];
+    storeMappings(storeId).forEach(function (m) {
+      (Array.isArray(m.entity_ids) ? m.entity_ids : []).forEach(function (id) { if (id && seen.indexOf(id) < 0) seen.push(id); });
+    });
+    return seen;
   }
   function getScope() {
     var s = selectedStore();
     if (!s) return { ok: false, status: "unauthorized", message: "尚未选择已授权店铺" };
-    var entities = mappedEntities(s.store_id);
     var marketplace = s.marketplace_id || s.country_code || "";
+    var maps = storeMappings(s.store_id);
+    if (!maps.length) return { ok: false, status: "unauthorized", message: "店铺未映射业务主体（客户），请先在第12页完成授权", store: s };
+    var integrations = [];
+    maps.forEach(function (m) { if (m.integration_key && integrations.indexOf(m.integration_key) < 0) integrations.push(m.integration_key); });
+    if (!integrations.length) return { ok: false, status: "incomplete", message: "连接身份缺失，禁止默认使用未经确认的连接", store: s };
+    if (integrations.length > 1) return { ok: false, status: "identity_conflict", message: "该店铺关联多个连接，连接身份未确认，禁止默认选择", store: s, entities: mappedEntities(s.store_id) };
+    var entities = mappedEntities(s.store_id);
     if (!entities.length) return { ok: false, status: "unauthorized", message: "店铺未映射业务主体（客户），请先在第12页完成授权", store: s };
     if (!marketplace) return { ok: false, status: "incomplete", message: "店铺缺少站点字段", store: s };
+    var chosen = state.scope && state.scope.entity_id ? state.scope.entity_id : "";
+    if (entities.length > 1) {
+      if (!chosen || entities.indexOf(chosen) < 0) {
+        return { ok: false, status: "identity_conflict", code: "BUSINESS_ENTITY_CONFLICT", message: "该店铺关联多个业务主体，请明确选择合法业务主体后再访问业务数据", store: s, entities: entities, integration_key: integrations[0] };
+      }
+    } else {
+      chosen = entities[0];
+    }
     return {
       ok: true, status: "ok", store: s,
-      scope: { entity_id: entities[0], connection: "lingxing", store_id: s.store_id, marketplace: String(marketplace).toUpperCase() }
+      scope: { entity_id: chosen, connection: integrations[0], integration_key: integrations[0], store_id: s.store_id, marketplace: String(marketplace).toUpperCase() }
     };
   }
 
   function renderContext() {
     var box = document.getElementById("ps-context-fields");
     if (!box) return;
-    var page = pageById(state.pageId);
     var s = selectedStore();
     var scopeInfo = getScope();
     var storeOptions = '<option value="">请选择店铺</option>' + state.stores.map(function (x) {
       return '<option value="' + esc(x.store_id) + '"' + (x.store_id === state.scope.store_id ? " selected" : "") + '>' + esc(x.store_name || x.store_id) + "</option>";
     }).join("");
-    var entityText = scopeInfo.ok ? scopeInfo.scope.entity_id : (s ? "未配置" : "未选择");
+    var entities = s ? mappedEntities(s.store_id) : [];
+    var entityControl;
+    if (!s) {
+      entityControl = '<span class="ps-ctx-item"><span>客户</span><b>未选择</b></span>';
+    } else if (!entities.length) {
+      entityControl = '<span class="ps-ctx-item"><span>客户</span><b>未授权</b></span>';
+    } else if (entities.length === 1) {
+      entityControl = '<span class="ps-ctx-item" title="唯一有效授权映射"><span>客户</span><b>' + esc(entities[0]) + "</b></span>";
+    } else {
+      var selectedEntity = state.scope.entity_id || "";
+      var eopts = '<option value="">请选择业务主体</option>' + entities.map(function (id) {
+        return '<option value="' + esc(id) + '"' + (id === selectedEntity ? " selected" : "") + '>' + esc(id) + "</option>";
+      }).join("");
+      entityControl = '<label class="ps-ctx-item" title="多个有效授权映射，必须明确选择业务主体"><span>客户</span><select id="ps-entity-select" aria-label="当前业务主体">' + eopts + "</select></label>";
+    }
     var siteText = s ? (s.marketplace_id || s.country_code || "缺失") : "—";
     var storeControl = state.overviewError
       ? '<span class="ps-ctx-item"><span>店铺</span><b>接口异常</b></span>'
       : '<label class="ps-ctx-item"><span>店铺</span><select id="ps-store-select" aria-label="当前店铺">' + storeOptions + "</select></label>";
-    box.innerHTML =
-      '<span class="ps-ctx-item" title="客户/业务主体来自授权映射"><span>客户</span><b>' + esc(entityText) + "</b></span>" +
-      storeControl +
+    var connText = !s ? "未选择" : !scopeInfo.ok ? (scopeInfo.status === "identity_conflict" ? "待确认主体" : "未授权/未配置") : scopeInfo.scope.connection;
+    box.innerHTML = entityControl + storeControl +
       '<span class="ps-ctx-item"><span>站点</span><b>' + esc(siteText) + "</b></span>" +
-      '<span class="ps-ctx-item"><span>连接</span><b>' + (scopeInfo.ok ? "领星 MCP" : "未授权/未配置") + "</b></span>";
+      '<span class="ps-ctx-item"><span>连接</span><b>' + esc(connText) + "</b></span>" +
+      (s && scopeInfo.status === "identity_conflict" ? '<span class="ps-ctx-item" style="color:#b42318;border-color:#fecdca"><b>' + esc(scopeInfo.message || "身份冲突") + "</b></span>" : "");
     var sel = document.getElementById("ps-store-select");
     if (sel) sel.onchange = function () { changeStore(sel.value); };
+    var esel = document.getElementById("ps-entity-select");
+    if (esel) esel.onchange = function () { changeEntity(esel.value); };
+  }
+
+  function changeEntity(entityId) {
+    var prev = state.scope && state.scope.entity_id || "";
+    if (prev === (entityId || "")) return;
+    state.scope = { store_id: state.scope.store_id || "", entity_id: entityId || "" };
+    state.product = null;
+    writeJSON("ai1.scope", state.scope);
+    writeJSON("ai1.productContext", null);
+    var url = new URL(location.href);
+    url.searchParams.delete("id");
+    url.searchParams.delete("product_id");
+    history.replaceState(null, "", url);
+    renderNav();
+    renderContext();
+    window.dispatchEvent(new CustomEvent("ai1:scope-changed", { detail: { scope: getScope(), previousStore: state.scope.store_id, previousEntity: prev } }));
   }
 
   function changeStore(storeId) {
     var prev = state.scope.store_id || "";
     if (prev === (storeId || "")) return;
-    state.scope = { store_id: storeId || "" };
+    state.scope = { store_id: storeId || "", entity_id: "" };
     state.product = null;
     writeJSON("ai1.scope", state.scope);
     writeJSON("ai1.productContext", null);
@@ -337,15 +454,22 @@
       state.overviewError = "";
       if (state.scope.store_id && !state.stores.some(function (s) { return s.store_id === state.scope.store_id; })) {
         // 旧店铺不再存在或授权变化：清除旧上下文与不合法商品，不自动选择其他店铺。
-        state.scope = { store_id: "" };
+        state.scope = { store_id: "", entity_id: "" };
         state.product = null;
         writeJSON("ai1.scope", state.scope);
         writeJSON("ai1.productContext", null);
       }
-      // 刷新/深链恢复时重新校验本地缓存的商品上下文：授权/店铺不匹配立即清除。
+      // 业务主体被移除后清除旧选择与商品上下文，不默认回退到第一个主体。
+      if (state.scope.entity_id && mappedEntities(state.scope.store_id).indexOf(state.scope.entity_id) < 0) {
+        state.scope.entity_id = "";
+        state.product = null;
+        writeJSON("ai1.scope", state.scope);
+        writeJSON("ai1.productContext", null);
+      }
+      // 刷新/深链恢复时重新校验本地缓存的商品上下文：授权/店铺/主体/连接不匹配立即清除。
       if (state.product) {
         var sc = getScope();
-        if (!sc.ok || !state.product.store_id || state.product.store_id !== sc.scope.store_id || state.product.entity_id !== sc.scope.entity_id || state.product.marketplace !== sc.scope.marketplace) {
+        if (!sc.ok || !state.product.store_id || state.product.store_id !== sc.scope.store_id || state.product.entity_id !== sc.scope.entity_id || state.product.marketplace !== sc.scope.marketplace || state.product.connection !== sc.scope.connection) {
           state.product = null;
           writeJSON("ai1.productContext", null);
           window.dispatchEvent(new CustomEvent("ai1:context-cleared", { detail: { status: "identity_conflict", message: "本地缓存商品与当前授权范围不一致，已清除" } }));
@@ -429,8 +553,56 @@
     loadStores();
   }
 
+  // 统一为同源 /api 请求附带已确认的授权上下文，配合服务端按 store_id + entity_id 强制校验。
+  var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  if (nativeFetch && !window.__ai1ScopeFetchInstalled) {
+    window.__ai1ScopeFetchInstalled = true;
+    window.fetch = function (input, init) {
+      try {
+        var rawUrl = typeof input === "string" ? input : (input && input.url) || "";
+        var isApi = rawUrl.indexOf("/api/") === 0 || rawUrl.indexOf(location.origin + "/api/") === 0;
+        var sc = getScope();
+        if (isApi && sc && sc.ok) {
+          var headers = new Headers((init && init.headers) || (typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined));
+          if (!headers.has("x-ai1-entity-id")) headers.set("x-ai1-entity-id", sc.scope.entity_id);
+          if (!headers.has("x-ai1-integration-key")) headers.set("x-ai1-integration-key", sc.scope.connection);
+          if (!headers.has("x-ai1-store-id")) headers.set("x-ai1-store-id", sc.scope.store_id);
+          if (!headers.has("x-ai1-marketplace")) headers.set("x-ai1-marketplace", sc.scope.marketplace);
+          init = Object.assign({}, init || {}, { headers: headers });
+        }
+      } catch (e) {}
+      return nativeFetch(input, init);
+    };
+  }
+
   window.AI1PageShell = {
     pages: PAGES,
+    subnav: SUBNAV,
+    scopeHeaders: function () {
+      var sc = getScope();
+      if (!sc.ok) return {};
+      return { "x-ai1-entity-id": sc.scope.entity_id, "x-ai1-integration-key": sc.scope.connection, "x-ai1-store-id": sc.scope.store_id, "x-ai1-marketplace": sc.scope.marketplace };
+    },
+    validateRegistry: function (registry) {
+      if (!registry || !Array.isArray(registry.pages)) return ["registry.pages 缺失"];
+      var errs = [];
+      if (registry.pages.length !== PAGES.length) errs.push("一级页面数量不一致");
+      PAGES.forEach(function (p, i) {
+        var rp = registry.pages[i];
+        if (!rp || rp.page_id !== p.id || rp.page_name !== p.name) errs.push("一级页面顺序/名称不一致: " + p.id);
+      });
+      Object.keys(SUBNAV).forEach(function (pid) {
+        var rp = registry.pages.filter(function (x) { return x.page_id === pid; })[0] || {};
+        var rs = rp.subnav || [];
+        var local = SUBNAV[pid];
+        if (rs.length !== local.length) errs.push("page " + pid + " 二级功能数量不一致");
+        local.forEach(function (it, idx) {
+          var x = rs[idx] || {};
+          if (x.id !== it.id || x.label !== it.label || x.route !== it.route || x.section_id !== it.section_id) errs.push("page " + pid + " 二级功能不一致: " + it.id);
+        });
+      });
+      return errs;
+    },
     catalogPages: CATALOG_IDS,
     getPageId: function () { return state.pageId; },
     getScope: getScope,
@@ -441,6 +613,7 @@
     openDrawer: openDrawer,
     closeDrawer: closeDrawer,
     changeStore: changeStore,
+    changeEntity: changeEntity,
     escape: esc
   };
 
