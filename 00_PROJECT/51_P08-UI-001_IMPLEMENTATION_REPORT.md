@@ -77,3 +77,60 @@
 1. **合并顺序**：先审阅并合并 PR #5（`feature/p08-005-a` → `main`，范围：P08-005-A 模型网关/预算/第 12 页模型配置/第 11 页模型助手）；再处理 PR #6（`feature/p08-ui-001` → `feature/p08-005-a`，范围：42–51 规范、注册表、统一前端外壳/目录/上下文/工作区/CI/测试/文档）。合并 PR #6 后如需进入 main，应将 base 调整为 main 或按团队流程合并；本轮未执行任何合并。
 2. **生产发布前置**：需单独授权合并 main、Cloudflare 部署与 D1 迁移；发布前补齐真实模型供应商非敏感配置与费用授权、真实领星连接验收、生产只读验证与浏览器检查。
 3. **未完成事项**：01 重点产品汇总服务；02–08 多页真实业务数据接口（市场/广告/成本/货件库龄/复盘等）；09–12 剩余二级功能；统一详情抽屉向竞品/报告/计划/任务/审批/配置表单逐项接入；真实数据 `V` 与生产 `P` 验收。
+---
+
+## 7. 第三轮专项修正（合并前页面功能归属及导航，2026-12-16）
+
+> 范围：`feature/p08-ui-001`（PR #6，base `feature/p08-005-a`）。未合并 main、未部署生产、未执行生产迁移、未修改 Cloudflare Secrets、未重置 D1。
+
+### 7.1 实际修改/新增文件
+
+| 文件 | 修改要点 |
+| --- | --- |
+| `public/page-shell.js` | 09–12 唯一二级功能定义 `SUBNAV`（id/label/route/section_id）；第 11 页不再指向 `/model-config.html`；第 12 页六分区路由与高亮；系统管理区仅保留系统设置/系统登录账号与安全/系统运行日志；移除 `entities[0]` 默认逻辑，建立 未授权/唯一映射/多主体冲突/连接身份缺失 状态；新增业务主体选择器、切主体清空商品与请求上下文；统一 `/api` 请求附带 `x-ai1-*` 授权头；暴露 `validateRegistry()` |
+| `public/integrations-sections.js`（新增） | 第 12 页五个独立工作区：客户与店铺（授权审计）、数据能力与映射（`/api/intel/sources`）、接口权限（`/api/integrations`）、测试与运行记录（`/api/logs?category=check`）、模型配置复用 `/model-config.html`；未实现能力明确 `planned` 缺口 |
+| `public/app.js` | `parseRoute()` 解析 hash query；`/#/integrations?section=...` 分流到对应工作区；`#/workflows` 兼容跳转 `/intel#workflows`（09 任务配置区）；`#/agents` 兼容跳转 `/intel#assistant/capability`（11 AI能力配置）；`renderSettings(mode)` 拆分系统设置与系统登录账号与安全 |
+| `public/workspace.js`、`src/index.ts` | 加载/放行 `integrations-sections.js` |
+| `public/intel.html`、`public/intel.js` | 09 六分区（执行队列/任务配置/巡检配置/AI处理策略/异常处理/执行记录；自动化工作流面板归任务配置）；10 五分区（知识管理/规则管理/AI知识整理/审核与版本/调用记录）；11 六分区（AI对话/AI接入管理 `/ai`/AI能力配置/调用策略/费用与预算/调用记录）；移除旧 `#tabs` 与重复数据源能力表；逐分区加载真实 API 或显示真实缺口 |
+| `public/model-config.html`、`public/model-config.js` | 第 12 页模型配置仅保留模型供应商/API地址/API Key/模型ID/连接测试及连接对象预算参数；用量费用入口指向第 11 页费用与预算，客户店铺授权入口指向第 12 页客户与店铺，不再重复业务内容 |
+| `public/products.js`、`public/product-catalog.js` | 授权范围不成立时不加载产品；切主体清空旧列表/旧商品上下文，仅 `scope.ok` 时请求 |
+| `src/business-identity.ts`、`src/scope-auth.ts`（新增） | 服务端 `resolveStoreScope()`：无映射拒绝、唯一映射可建立、多映射未选主体返回 `BUSINESS_ENTITY_CONFLICT`、连接缺失拒绝、0012 表缺失 fail-closed；`guardStoreScope` / `guardProductScope` / `listAuthorizedStoreKeys` |
+| `src/products-api.ts`、`src/operations-api.ts`、`src/intelligence-api.ts` | 核心店铺/商品数据接口按连接+店铺+业务主体服务端强制校验；产品概览仅返回已授权映射店铺与对应统计；实时行情/计划/情报商品接口联动校验 |
+| `00_PROJECT/page-registry.json` | 增加 `section_labels`、`subnav`（id/label/route/section_id/state）、09–12 `section_ids` 与注册表镜像；第12页增加 `S6_MODEL_CONFIG`；新增 `delivery_status_definitions`/`delivery_status` 区分 defined/implemented/wired/accepted（accepted=false） |
+| `tests/unit/page-registry.test.js`、`tests/unit/ui-shell-browser.test.js`、`tests/unit/model-identity-budget.test.ts`、`tests/unit/business-ui.test.js` | 注册表与 page-shell/实际源码一致性测试；服务端多主体解析与守卫单测；新增第12页六分区、第11页不误跳12、09–10全入口真实内容、多主体冲突/未授权/连接缺失/切主体清空、导航唯一/旧链接/系统三项/移动端全入口真实 Chromium 测试 |
+
+### 7.2 第 11 页二级功能对应
+
+| 功能 | 路由/标识 | 内容与数据 |
+| --- | --- | --- |
+| AI对话 | `/intel#assistant`（11-chat） | 规则助手 + 内置模型助手 `#model-assistant` + 会话 + 计划版本；模型调用经第12页连接对象 |
+| AI接入管理 | `/ai`（11-access） | 外部 AI 账号、令牌、MCP 网关/调用审计、工具注册表 |
+| AI能力配置 | `/intel#assistant/capability`（11-capability） | 读取 `/api/models/status`、`/api/models/configs` 只读展示能力与连接状态；明确链接到第12页模型配置，不重复凭证管理 |
+| 调用策略 | `/intel#assistant/strategy`（11-strategy） | 只读引用模型连接对象 timeout/max_output/max_concurrency/max_requests；独立策略分配/重试/审批 API 显示 planned 缺口 |
+| 费用与预算 | `/intel#assistant/budget`（11-budget） | 读取 `/api/models/usage?days=30` 与 `/api/models/configs`，展示请求/成功失败/Token/费用未知数与各连接预算；不跳转第12页 |
+| 调用记录 | `/intel#assistant/logs`（11-logs） | 展示 `/api/models/usage` 最近调用流水（模型、状态、Token、耗时、费用口径、错误码）；规则助手无独立流水表明示缺口；不跳转第12页 |
+
+### 7.3 第 12 页二级功能对应
+
+| 功能 | 路由/标识 | 内容与数据 |
+| --- | --- | --- |
+| 软件接入 | `/#/integrations?section=software`（12-software） | 对接模块列表与凭证/连接配置（旧功能保留） |
+| 客户与店铺 | `/#/integrations?section=customers`（12-customers） | 读取 `/api/models/identity/audit` 展示已映射/未映射/多主体冲突审计；绑定写 API 明确 planned 缺口 |
+| 数据能力与映射 | `/#/integrations?section=capabilities`（12-capabilities） | 读取 `/api/intel/sources` 数据源能力表 |
+| 接口权限 | `/#/integrations?section=permissions`（12-permissions） | 读取 `/api/integrations` 启用/连接/凭证掩码；接口级权限矩阵明确 planned 缺口 |
+| 测试与运行记录 | `/#/integrations?section=tests`（12-tests） | 读取 `/api/logs?category=check` 检测日志；独立运行流水明确 planned 缺口 |
+| 模型配置 | `/model-config.html`（12-model-config） | 模型供应商/API 地址/API Key/模型 ID/连接测试与密钥轮换；预算/审计链接指向 11/12 对应工作区 |
+
+### 7.4 合并方案（不遗漏 UI 提交）
+
+PR #6 当前 base 为 `feature/p08-005-a`，若先合并 PR #5 到 main 再合并 PR #6 回 `feature/p08-005-a`，PR #6 的 UI 提交不会自动进入 main。推荐：
+1. 先审查 PR #6 的 UI 整改（目标分支暂保持 `feature/p08-005-a` 或先在其上验证）。
+2. 将 PR #6 的 UI 提交纳入 `feature/p08-005-a`（通过 PR #6 合并到 `feature/p08-005-a`，或调整 PR #6 base 为 main 后解决差异；确保 `feature/p08-ui-001` 提交全部进入 `feature/p08-005-a`）。
+3. 在合并后的 `feature/p08-005-a` 重新执行 PR #5 全量 CI（typecheck/test/audit/build）。
+4. 经单独授权后，将包含 P08-005-A + UI 的 PR #5 合并到 main，并在同一发布窗口执行 0012 迁移与生产部署验收。
+
+### 7.5 数据库 0012 迁移风险与发布准备
+
+- `0012_p08_005_identity_and_model_gateway.sql` 全部为 `CREATE TABLE/INDEX IF NOT EXISTS` 新增表，并 `UPDATE integrations SET description=... WHERE key='ai-models'`（仅说明，不改启用/适配状态），不删除、不修改既有业务表结构；生产当前迁移为 `0011`，0012 尚未应用。
+- 关键发布前置风险：新服务端授权为 fail-closed，若 0012 未应用将返回 `AUTH_SCHEMA_MISSING`（503）；若已应用但 `business_entity_stores` 没有为现有店铺建立 active 映射，产品/运营/情报接口及前端店铺列表会返回未授权/空数据。发布前必须在维护窗口先应用 0012，并配置/核验业务主体与店铺授权映射（含 marketplace），再部署新代码并做只读验收。
+- 内置模型配置初始为空，需配置供应商/API 地址/模型 ID/API Key 并通过连接测试后才会启用模型助手；未经授权不调用真实付费模型、不写生产数据、不修改 Cloudflare Secrets、不重置 `ai-1-db`。
