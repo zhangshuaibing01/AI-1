@@ -4,12 +4,12 @@
 
 | 区域 | 组件 | 约束 |
 | --- | --- | --- |
-| 左侧一级导航 | `workspace.js` / 统一 `page-shell` | 固定 12 项、固定顺序/编号/名称/入口；由 `page-registry.json` 驱动或与之一致校验；管理入口在底部，不占第 13 项 |
-| 顶部上下文栏 | `context-bar`（`planned` 统一组件） | 当前页面位置、客户、店铺、站点、用户；客户/店铺切换触发授权重校验与旧数据清空 |
-| 左侧第二栏 | `product-catalog`（02–08 共用） | 可折叠；客户/店铺/站点筛选、ASIN/SKU/MSKU/品名/标签搜索、父子展开、独立/待识别、高亮、折叠 |
-| 主体工作区 | 页面专属 section | 按 43/44 号规范 section 顺序；不得跨页复制对象 |
-| 右侧详情抽屉 | `drawer` 公共组件 | 详情、分析报告、编辑、审批统一用抽屉；Escape/遮罩关闭；关闭恢复焦点 |
-| 全局管理入口 | 设置/账号安全/运行日志 | 导航底部或统一管理入口，不作为业务一级页面 |
+| 左侧一级导航 | `public/page-shell.js` + `public/page-shell.css`（`AI1PageShell`，已接入 12 页） | 固定 12 项、固定顺序/编号/名称/入口；与 `page-registry.json` 测试校验一致；管理入口在底部，不占第 13 项；旧 `workspace.js` 已改为统一外壳引导脚本，不再渲染旧导航 |
+| 顶部上下文栏 | `#ps-context`（`page-shell.js`，已接入 12 页） | 当前页面、客户/业务主体、店铺、站点、连接、用户；读取 `/api/products/overview` 与 `/api/models/identity/audit`；未授权/未映射明确展示，不默认选择；切店清空商品上下文与旧请求 |
+| 左侧第二栏 | `public/product-catalog.js`（02–08 共用，已接入 02–08） | 可折叠；店铺/站点筛选、ASIN/SKU/MSKU/品名/标签搜索、父子展开、独立/待识别、当前高亮、加载/空/权限/错误状态 |
+| 主体工作区 | `public/page-workspaces.js` + 各页原业务区域 | 按 43/44 号规范 section 顺序；页面专属标题、身份条、专属工作区；未实现能力显示 `not_connected` 等状态，不编造指标 |
+| 右侧详情抽屉 | `AI1PageShell.openDrawer/closeDrawer`（`page-shell.js`，已实现并接入商品详情） | 统一遮罩/抽屉 DOM、Escape/遮罩关闭、焦点恢复、移动端适配；商品详情已接入，竞品/报告/计划/任务/审批/配置表单统一抽屉入口按后续业务逐项接入 |
+| 全局管理入口 | `page-shell` 底部系统管理入口 | 设置/运行日志/AI 账号与权限/模型 API 与密钥，不作为业务一级页面 |
 
 ## 2. 第 01、09、10、11、12 页全局模式
 
@@ -24,7 +24,7 @@
 ## 4. 统一数据状态与展示
 
 - 所有页面使用 44 号规范的数据状态码（`ok/insufficient/not_connected/pending_verify/partial/not_applicable/incomplete/stale/identity_conflict/unauthorized/upstream_error`）。
-- 组件 `data-status`（`planned` 公共组件）：显示状态、原因、来源与更新时间；非 `ok` 不显示数值；`0` 仅代表真实零。
+- 组件 `data-status`（`public/data-status.js`，已实现并被 `public/page-workspaces.js` 实际引入）：显示状态、原因、来源与更新时间；非 `ok` 不显示数值；`0` 仅代表真实零。第 01、02–08 页实际业务工作区均使用统一状态码与 `data-status` 属性。
 - 指标卡/表格必须能展示：来源、粒度、周期、时区、币种、分页完整性、真实/估算/计划标识；禁止跨币种直接合计。
 
 ## 5. 交互与安全
@@ -34,15 +34,18 @@
 - 支持桌面（1440）与移动端（390）宽度；产品目录在窄屏可折叠/抽屉化。
 - 旧 `/studio/N.html` 302 到正式入口；`/studio/*.js` 410。
 
-## 6. 公共组件清单（首批拟建）
+## 6. 公共组件清单（第二批落实现状）
 
-| 组件 | 文件 | 状态 |
+| 组件 | 文件 | 状态（严格区分实现阶段） |
 | --- | --- | --- |
-| 统一导航（12 页固定） | `public/page-shell.js`（拟由 `workspace.js` 演进） | 现有 `workspace.js` 已固定 12 项，待与注册表联动 |
-| 产品上下文 | `public/product-context.js` | 待实现 |
-| 数据状态工具 | `public/data-status.js` | 待实现 |
-| 产品目录 | `public/product-catalog.js` | 待实现 |
-| 详情抽屉 | `public/drawer.js` | 各页内嵌实现，待统一 |
-| 模型配置页 | `public/model-config.html/js` | P08-005-A 已实现，待纳入统一外壳 |
+| 统一工作台外壳与 12 项一级导航 | `public/page-shell.js`、`public/page-shell.css` | 前端已实现并接入 12 页；与 `page-registry.json` 单测校验通过；浏览器 mock 验收通过；未做生产验收 |
+| 顶部业务上下文栏 | `public/page-shell.js` `#ps-context` | 前端已实现并接入 12 页；客户/店铺授权来自现有真实读取接口（无默认授权主体）；浏览器 mock 验收通过；客户店铺绑定写 API 仍尚未实现 |
+| 产品上下文纯函数 | `public/product-context.js` | 首批已实现单元测试通过；第二批已实际接入 02–08（目录选择、跨页保持、深链校验、切店清除）；浏览器 mock 联动测试通过 |
+| 数据状态工具 | `public/data-status.js` | 已实现并被 02–08 工作区和 01 工作台状态口径实际引用；单测与浏览器 mock 通过 |
+| 公共产品目录 | `public/product-catalog.js` | 前端已实现并接入 02–08 共用一套；单文件未创建七套；浏览器 mock 验收通过；真实生产数据未验收 |
+| 统一详情抽屉 | `public/page-shell.js` 抽屉 API | 已实现公共 DOM/开关/焦点恢复/移动端样式；商品详情已实际接入，其余业务详情入口尚未全部迁入 |
+| 页面专属业务工作区 | `public/page-workspaces.js` | 已接入 02–08；每页有专属标题与固定分区；真实可读取部分使用现有接口，未接入项统一显示 `not_connected`；旧 `/product` 兼容页保留 |
+| 01 运营工作台汇总 | `public/overview-workbench.js` | 前端已实现固定八区中的真实可读统计与缺口状态；使用真实接口契约；重点运营产品仍缺汇总接口；浏览器 mock 验收通过 |
+| 模型配置页归位 | `public/model-config.html/js` | 已纳入统一外壳并映射为第 12 页；模型配置/密钥/连接测试保留在第 12 页；第 11 页保留内置模型对话；浏览器 mock 回归通过 |
 
-新增公共组件必须有单元测试（纯函数优先），并被相关页面实际引用后才可标记「前端已实现」。
+状态纪律：公共函数已实现 ≠ 组件已接入；组件已接入 ≠ 浏览器验收通过；浏览器验收（本轮为隔离 mock）通过 ≠ 生产已验收。任何页面均未标记「生产已验收」。

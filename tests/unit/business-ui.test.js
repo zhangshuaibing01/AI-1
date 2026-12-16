@@ -25,10 +25,12 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
     const req=route.request();
     const url=new URL(req.url()), path=url.pathname;
     if (req.method()!=="GET") writes.push(path);
-    if (/^\/(products?\.(js|html)|workspace\.js|scenario-math\.js|styles\.css)$/.test(path)) {
+    if (/^\/(products?\.(js|html)|workspace\.js|scenario-math\.js|styles\.css|page-shell\.(js|css)|product-catalog\.js|page-workspaces\.js|product-context\.js|data-status\.js)$/.test(path)) {
       return route.fulfill({body:readFileSync("public"+path),contentType:path.endsWith("js")?"text/javascript":path.endsWith("css")?"text/css":"text/html; charset=utf-8"});
     }
     let json={stores,items:[],forecast:{}};
+    if (path==="/api/session") json={success:true,csrf_token:"test",expires_at:"2030-01-01T00:00:00Z"};
+    if (path==="/api/models/identity/audit") json={success:true,mapped:stores.map(x=>({integration_key:"lingxing",store_id:x.store_id,entity_ids:["ent_"+x.store_id]})),unmapped:[]};
     if (path==="/api/products") {
       const store=url.searchParams.get("store_id");
       if (store==="a") { started(); await wait; }
@@ -45,13 +47,16 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
   });
   try {
     await page.goto("http://127.0.0.1/products.html");
+    await page.waitForSelector("#ps-store-select option[value='a']", { state: "attached" });
+    expect(await page.locator(".ps-nav-item[data-page-id]").count()).toBe(12);
+    // 新规范：不默认选择店铺，由顶部工作栏/授权范围驱动。
+    const responseA=page.waitForResponse(r=>r.url().includes("/api/products?") && r.url().includes("store_id=a"));
+    await page.selectOption("#ps-store-select", "a");
     await firstRequest;
-    expect(await page.locator("[data-page]").count()).toBe(12);
-    await page.click('[data-store="b"]');
+    await page.selectOption("#ps-store-select", "b");
     await page.waitForSelector('[data-id="b"]');
-    const response=page.waitForResponse(r=>r.url().includes("store_id=a"));
     release();
-    await (await response).finished();
+    await (await responseA).finished();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
     expect(await page.textContent("#rows")).toContain("SKU-b");
     expect(await page.textContent("#rows")).not.toContain("SKU-a");

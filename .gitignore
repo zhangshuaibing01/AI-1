@@ -24,3 +24,5 @@ Thumbs.db
 *.sqlite3
 .tmp/
 tmp/
+# 浏览器验收截图（仅本地/CI artifact，不提交）
+test-results/
