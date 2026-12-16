@@ -1,3 +1,60 @@
+import { profit, forecast } from "./scenario-math.js";
+
+function bindScenario(id, calculate) {
+  const form = document.getElementById(id);
+  const output = form.querySelector("[aria-live]");
+  const pin = document.createElement("button");
+  pin.type = "button";
+  pin.className = "btn btn-ghost btn-sm";
+  pin.textContent = "保留本次结果作对照";
+  pin.disabled = true;
+  const comparison = document.createElement("p");
+  comparison.className = "muted";
+  form.append(pin, comparison);
+  let summary = "";
+  pin.addEventListener("click", () => { comparison.textContent = "对照方案（仅本页） · " + summary; });
+  form.addEventListener("input", () => { output.replaceChildren(); pin.disabled = true; });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    for (const input of form.querySelectorAll("input[type=number]")) fields[input.name] = input.valueAsNumber;
+    pin.disabled = true;
+    try {
+      calculate(fields, output);
+      summary = output.firstChild.textContent;
+      pin.disabled = false;
+    }
+    catch (error) { output.textContent = error.message; }
+  });
+}
+const fixed = value => value == null ? "无法计算" : value.toFixed(2);
+bindScenario("pricing", (fields, output) => {
+  const p = profit(fields);
+  output.textContent = "贡献利润 " + fixed(p.contribution) + " · 利润率 " + fixed(p.margin)
+    + "% · 广告 CPA " + fixed(p.cpa) + " · 保本单价 " + fixed(p.breakEven);
+});
+bindScenario("projection", (f, output) => {
+  const rows = forecast(f.start,f.opening,f.daily,f.safety,f.changes);
+  const first = predicate => rows.find(predicate)?.date || "期内无";
+  output.textContent = "首次低于安全库存 " + first(r=>r.low) + " · 首次售罄 " + first(r=>!r.balance)
+    + " · 首次需求未满足 " + first(r=>r.short)
+    + " · 累计缺口 " + rows.reduce((sum,r)=>sum+r.short,0) + " · 期末可售 " + rows.at(-1).balance;
+  const table = document.createElement("table");
+  table.className = "op";
+  const head = table.createTHead().insertRow();
+  for (const label of ["日期","转可售","需求","日末可售","缺口"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.append(th);
+  }
+  const body = table.createTBody();
+  for (const r of rows) {
+    const tr = body.insertRow();
+    for (const v of [r.date,r.receipt,r.demand,r.balance,r.short]) tr.insertCell().textContent = v;
+    if (r.low || r.short) tr.style.fontWeight = "700";
+  }
+  output.append(table);
+});
 /* 产品运营详情：档案、日历、日志、库存预测、竞品 */
 (function () {
   "use strict";
@@ -58,7 +115,48 @@
 
   function metric(k, v, h) { return '<div class="card"><div class="k">' + esc(k) + '</div><div class="v">' + v + '</div><div class="h">' + esc(h || "") + "</div></div>"; }
 
+  const readLive = document.getElementById("read-live");
+  const liveStatus = document.getElementById("live-status");
+  const liveCards = document.getElementById("live-cards");
+  readLive.addEventListener("click", async () => {
+    const product = state.detail?.product;
+    if (!product || readLive.disabled) return;
+    readLive.disabled = true;
+    liveCards.replaceChildren();
+    liveStatus.textContent = "正在读取领星商品、业绩和利润…";
+    try {
+      const {snapshot} = await api("/api/intel/live/product?product_id=" + encodeURIComponent(productId) +
+        "&include=listing,performance,profit");
+      const asin = String(product.asin).toUpperCase();
+      const listing = snapshot?.listing;
+      if (!snapshot || snapshot.product_id !== productId || snapshot.store_id !== product.store_id ||
+          snapshot.asin !== asin || snapshot.source !== "lingxing-mcp" ||
+          (listing && (listing.asin !== asin || listing.store_id !== product.store_id ||
+            (product.sku && listing.msku !== product.sku)))) {
+        throw Error("返回的商品身份不符，已停止展示。");
+      }
+      const perf = snapshot.performance, profit = snapshot.profit;
+      const display = n => Number.isFinite(n) ? String(n) : "数据不足";
+      const labels = {listing:"商品",performance:"业绩",profit:"利润"};
+      const issues = (snapshot.errors || []).map(e => (labels[e.section] || "接口") + " · " + e.message);
+      liveStatus.textContent = "领星 MCP · " + new Date(snapshot.fetched_at).toLocaleString("zh-CN") +
+        (issues.length ? " ｜ " + issues.join(" ｜ ") : "");
+      liveCards.innerHTML = [
+        metric("FBA 可售", esc(display(listing?.available_qty)), "当前商品"),
+        metric("近 30 天销量", esc(display(perf?.units)), "店铺内 ASIN 合计"),
+        metric("近 30 天访问次数", esc(display(perf?.sessions)), "店铺内 ASIN 合计"),
+        metric("近 90 天毛利", esc(Number.isFinite(profit?.gross_profit) ?
+          money(profit.gross_profit, profit.currency) : "数据不足"), "店铺内 ASIN 合计")
+      ].join("");
+    } catch (error) {
+      liveStatus.textContent = error.message || "领星读取失败，请重试";
+    } finally { readLive.disabled = false; }
+  });
+
   function renderProfile() {
+    const current = state.detail.product;
+    readLive.disabled = !current.asin || !current.store_id || current.node_type === "parent" || current.is_active === 0;
+    if (readLive.disabled) liveStatus.textContent = "请选择有店铺和 ASIN 的有效子体或独立商品。";
     var d = state.detail, p = d.product, s = d.snapshot || {}, f = d.forecast || {};
     var cards = "";
     cards += metric("当前售价", s.latest_price != null ? money(s.latest_price, s.latest_currency) : "—", s.price_date ? "观察日 " + s.price_date : "领星 Listing 最近同步");
@@ -112,7 +210,7 @@
       if (!d.items.length) { box.innerHTML = '<div class="muted">还没有运营日志。</div>'; return; }
       box.innerHTML = '<table class="op"><thead><tr><th>时间</th><th>标题</th><th>类型</th><th>说明</th><th></th></tr></thead><tbody>' +
         d.items.map(function (l) {
-          return "<tr><td>" + esc(String(l.op_at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(l.title) + '</td><td>' + esc(l.op_type) + '</td><td class="muted">' + esc(l.description || "") + '</td><td><button class="btn btn-ghost btn-sm" data-edit-log="' + esc(l.id) + '">编辑</button></td></tr>';
+          return "<tr><td>" + esc(String(l.op_at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(l.title) + '</td><td>' + esc(l.op_type) + '</td><td class="muted">' + esc(l.description || "") + '</td><td><button class="btn btn-ghost btn-sm" data-edit-log="' + esc(l.id) + '">编辑</button><button class="btn btn-ghost btn-sm" data-review-log="' + esc(l.id) + '">复盘草稿</button></td></tr>';
         }).join("") + "</tbody></table>";
     });
   }
@@ -155,6 +253,16 @@
     }).catch(function (e) { banner(e.message, "error"); });
   }
 
+  function seedScenarios() {
+    const d = state.detail, s = d.snapshot || {}, f = d.forecast || {};
+    const stock = f.snapshot;
+    document.getElementById("pricing-source").textContent = s.latest_price == null ? "无售价快照，请手动填写" :
+      "参考售价 · " + money(s.latest_price,s.latest_currency) + " · " + (s.price_date || "日期未知");
+    if (s.latest_price != null) document.querySelector("#pricing [name=price]").value = s.latest_price;
+    document.getElementById("projection-source").textContent = f.scope === "children" ? "父体汇总可能掩盖子体缺货，建议切换子体" :
+      stock ? "库存快照 · " + stock.business_date + "，请核对期初值" : "无库存快照，请手动填写";
+    if (stock && stock.available_qty != null && f.scope !== "children") document.querySelector("#projection [name=opening]").value = stock.available_qty;
+  }
   function loadInventory() {
     return Promise.all([
       api("/api/operations/inventory/" + encodeURIComponent(productId) + "?period=" + state.period),
@@ -217,16 +325,28 @@
     document.getElementById("comp-history-mask").classList.add("show");
     api("/api/operations/competitors/" + encodeURIComponent(id) + "/history?days=90&product_id=" + encodeURIComponent(productId)).then(function (d) {
       var h = d.history, price = h.price || [], own = h.own_price || [], rating = h.rating || [], acts = h.activities || [];
-      var svg = "";
-      if (price.length || own.length) {
-        var all = price.map(function (p) { return Number(p.price) || 0; }).concat(own.map(function (p) { return Number(p.price) || 0; })).concat([1]);
-        var max = Math.max.apply(null, all);
-        var min = Math.min.apply(null, all);
-        var span = max - min || 1;
-        var line = function (arr, color) {
-          return arr.length ? '<polyline points="' + arr.map(function (p, i) { var x = 20 + i * (560 / Math.max(1, arr.length - 1)); var y = 130 - ((Number(p.price) - min) / span) * 100; return x + "," + y; }).join(" ") + '" fill="none" stroke="' + color + '" stroke-width="2"></polyline>' : "";
+      const valid = p => p.currency && Number(p.price)>0 && Number.isFinite(Number(p.price)) && Number.isFinite(Date.parse(p.business_date));
+      price = price.filter(valid);
+      own = own.filter(valid);
+      const records = price.concat(own);
+      let svg = "";
+      for (const currency of new Set(records.map(p=>p.currency))) {
+        const all = records.filter(p=>p.currency===currency);
+        const dates = all.map(p=>Date.parse(p.business_date));
+        const start = Math.min(...dates), duration = Math.max(...dates)-start || 1;
+        const values = all.map(p=>Number(p.price));
+        const min = Math.min(...values), span = Math.max(...values)-min || 1;
+        const line = (arr,color,label) => {
+          const points = arr.filter(p=>p.currency===currency).map(p=>({
+            x:20+560*(Date.parse(p.business_date)-start)/duration, y:130-100*(p.price-min)/span,
+            text:esc(label+" "+p.business_date+" "+currency+" "+p.price)
+          }));
+          if (!points.length) return "";
+          return '<polyline points="'+points.map(p=>p.x+","+p.y).join(" ")+'" fill="none" stroke="'+color+'" stroke-width="2"/>'+
+            points.map(p=>'<circle cx="'+p.x+'" cy="'+p.y+'" r="3" fill="'+color+'"><title>'+p.text+'</title></circle>').join("");
         };
-        svg = '<svg class="chart" viewBox="0 0 600 160">' + line(own, "#2563eb") + line(price, "#be185d") + '</svg><div class="muted"><span style="color:#2563eb">■ 自身售价</span>　<span style="color:#be185d">■ 竞品售价</span></div>';
+        svg += '<div class="muted">'+esc(currency)+' · 蓝色为自身，红色为单个竞品样本，未接入全市场数据</div>'+
+          '<svg class="chart" viewBox="0 0 600 160">'+line(own,"#2563eb","自身")+line(price,"#be185d","竞品")+'</svg>';
       }
       var latestRating = rating.length ? rating[rating.length - 1] : null;
       document.getElementById("comp-history-body").innerHTML =
@@ -236,7 +356,49 @@
     }).catch(function (e) { document.getElementById("comp-history-body").innerHTML = '<div class="banner error" style="display:block">' + esc(e.message) + "</div>"; });
   }
 
+  const adsButton = document.getElementById("read-ads");
+  adsButton.addEventListener("click",async () => {
+    if (!state.detail || adsButton.disabled) return;
+    const p = state.detail.product;
+    const output=document.getElementById("ads-results");
+    adsButton.disabled=true;
+    output.textContent="正在读取店铺报表…";
+    try {
+      const {snapshot:s}=await api("/api/intel/live/product?product_id="+encodeURIComponent(productId)+"&include=ads,keyword");
+      if (!s || s.source!=="lingxing-mcp" || s.product_id!==productId || s.store_id!==p.store_id ||
+          s.asin!==String(p.asin).toUpperCase() || (s.ads && s.ads.scope!=="store")) {
+        throw Error("返回数据归属不符，已停止展示");
+      }
+      const amount=n=>Number.isFinite(n)?n.toFixed(2):"数据不足";
+      const a=s.ads;
+      const keyword=s.keyword;
+      const tracked=keyword?.tracked && keyword.asin===s.asin ? keyword.keyword_count : null;
+      output.innerHTML='<div class="cards">'+metric("跟踪关键词",esc(tracked??"数据不足"),"当前 ASIN · 数量")+
+        metric("广告花费",amount(a?.spend_total),"店铺 · 近 30 天")+
+        metric("广告销售额",amount(a?.sales_total),"店铺 · 近 30 天")+
+        metric("广告投入产出比",amount(a?.roas),"店铺 · ROAS")+'</div>';
+      if (a?.campaigns?.length) {
+        const box=document.createElement("div");
+        box.style.overflowX="auto";
+        box.innerHTML='<table class="op"><thead><tr><th>店铺广告活动</th><th>花费</th><th>订单</th><th>每单成本</th></tr></thead><tbody>'+
+          a.campaigns.map(c=>'<tr><td>'+esc(c.name||c.campaign_id)+'</td><td>'+amount(c.spend)+'</td><td>'+
+            esc(c.orders??"—")+'</td><td>'+(c.orders>0 && Number.isFinite(c.spend)?amount(c.spend/c.orders):"—")+'</td></tr>').join("")+'</tbody></table>';
+        output.append(box);
+      }
+      const note=document.createElement("p");
+      note.className="muted";
+      note.textContent="领星 MCP · "+new Date(s.fetched_at).toLocaleString("zh-CN")+" "+(s.errors||[]).filter(e=>["ads","promotion_words"].includes(e.section)).map(e=>e.message).join(" · ");
+      output.append(note);
+    } catch (e) { output.textContent=e.message; }
+    finally { adsButton.disabled=false; }
+  });
+
   function switchTab(tab) {
+    if (!["profile","calendar","logs","ads","profit","inventory","competitors"].includes(tab)) return;
+    const url=new URL(location.href);
+    url.searchParams.set("view",tab);
+    history.replaceState(null,"",url);
+    window.dispatchEvent(new Event("workspacechange"));
     state.tab = tab;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) { b.classList.toggle("active", b.getAttribute("data-tab") === tab); });
     Array.prototype.forEach.call(document.querySelectorAll(".op-section"), function (s) { s.classList.toggle("show", s.id === "tab-" + tab); });
@@ -271,10 +433,24 @@
     b.addEventListener("click", function () { document.getElementById(b.getAttribute("data-close")).classList.remove("show"); });
   });
   document.getElementById("log-list").addEventListener("click", function (e) {
-    var b = e.target.closest("[data-edit-log]"); if (!b) return;
+    var b = e.target.closest("[data-edit-log],[data-review-log]");
+    if (!b || b.disabled) return;
+    var reviewId = b.getAttribute("data-review-log");
+    if (reviewId && !confirm("将这条操作的记录和跟进内容保存为产品知识草稿？审核发布前不会用于执行。")) return;
+    b.disabled = true;
     api("/api/operations/logs?product_id=" + encodeURIComponent(productId)).then(function (d) {
-      var l = d.items.filter(function (x) { return x.id === b.getAttribute("data-edit-log"); })[0]; if (l) openLogModal(l);
-    });
+      const log = d.items.find(x => x.id === (reviewId || b.getAttribute("data-edit-log")));
+      if (!log) throw Error("未找到记录，请刷新");
+      if (!reviewId) return openLogModal(log);
+      const body = ["记录 " + log.id, "操作时间 " + log.op_at, "操作 " + log.title,
+        "原因 " + (log.reason || "未记录"), "操作前 " + (log.before_state || "未记录"),
+        "操作后 " + (log.after_state || "未记录"), "后续观察 " + (log.follow_up || "待补充")].join("\n");
+      return api("/api/intel/knowledge", {method:"POST",body:{
+        title:("复盘 · " + log.title).slice(0,100), category:"experience", source_type:"operation_log",
+        scope_product_id:log.product_id, status:"draft", body
+      }}).then(function () { b.textContent="已生成草稿"; banner("已保存到知识库草稿，请补充观察结果并审核","info"); });
+    }).catch(function (error) { banner(error.message,"error"); })
+      .finally(function () { b.disabled = b.textContent === "已生成草稿"; });
   });
   document.getElementById("periods").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-period]"); if (!b) return;
@@ -329,6 +505,6 @@
     .catch(function () { location.href = "/login"; })
     .then(function () { return loadOverview(); })
     .then(function () { return loadDetail(); })
-    .then(function () { initNameEdit(); })
+    .then(function () { initNameEdit(); seedScenarios(); switchTab(new URLSearchParams(location.search).get("view") || "profile"); })
     .catch(function (e) { banner(e.message, "error"); });
 })();

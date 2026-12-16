@@ -245,3 +245,8 @@ D1 ai-1-db
 - 小类排名取 `erp_listing.small_rank`；`category_rank` 是大类排名，不能替代。
 - 定时任务执行时现场调用 MCP；不提前同步全部数据，不用旧数据冒充实时数据。
 - 豆包方向仍是豆包工作 → AI-1 MCP；AI-1 → 豆包账号无官方通道，B6 受阻。
+
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

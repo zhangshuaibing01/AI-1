@@ -31,6 +31,8 @@
 
   function switchTab(name){
     state.tab=name;
+    if (location.hash !== "#"+name) history.replaceState(null,"","#"+name);
+    window.dispatchEvent(new Event("workspacechange"));
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"),function(b){b.classList.toggle("active",b.dataset.tab===name);});
     Array.prototype.forEach.call(document.querySelectorAll(".pane"),function(p){p.classList.toggle("active",p.id==="pane-"+name);});
     if(name==="tasks"){loadTasks();loadRuns();}
@@ -409,6 +411,11 @@
     document.getElementById("modal-close").onclick=closeModal;
     document.getElementById("modal-cancel").onclick=closeModal;
     document.getElementById("modal-save").onclick=function(){if(!state.modalSave)return;try{var p=state.modalSave();if(p&&p.catch)p.catch(function(e){banner(e.message,"error");});}catch(e){banner(e.message,"error");}};
-    loadTasks();loadRuns();loadConflicts();
+    function openSection(){
+      const name = location.hash.slice(1);
+      switchTab(["tasks","inspections","assistant","knowledge"].includes(name) ? name : "tasks");
+    }
+    window.addEventListener("hashchange", openSection);
+    openSection();
   });
 })();

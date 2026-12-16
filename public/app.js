@@ -128,7 +128,7 @@
   }
 
   var titles = {
-    overview: "系统总览",
+    overview: "运营工作台",
     integrations: "软件对接",
     workflows: "自动化工作流",
     agents: "AI 模型与智能体",
@@ -158,20 +158,23 @@
 
   function renderOverview() {
     view.innerHTML = '<div class="empty"><div class="big">加载中…</div></div>';
-    api("/api/overview").then(function (data) {
+    Promise.all([api("/api/overview"), api("/api/intel/overview").catch(function () { return null; })]).then(function (responses) {
+      if (parseRoute().name !== "overview") return;
+      var data = responses[0], ops = responses[1];
       state.app = data.app || state.app;
       var c = data.counts || {};
       var checks = data.last_checks || [];
       var logs = data.recent_logs || [];
 
       var html = "";
-      html += '<div class="grid cols-4">';
-      html += statCard("对接软件总数", c.integrations_total || 0, "");
-      html += statCard("已连接", c.connected || 0, "ok");
-      html += statCard("未连接", c.unconnected || 0, "warn");
-      html += statCard("连接异常", c.abnormal || 0, "err");
-      html += "</div>";
-
+      if (ops) {
+        html += '<div class="section-title"><h3>运营工作台 · '+esc(ops.business_day)+' 北京时间</h3></div><div class="grid cols-4">';
+        html += '<a href="/intel#inspections">'+statCard("今日巡检记录",ops.findings_today,"")+'</a>';
+        html += '<a href="/intel#assistant">'+statCard("待处理计划",ops.plans_open,"warn")+'</a>';
+        html += '<a href="/intel#tasks">'+statCard("全部任务",ops.tasks,"")+'</a>';
+        html += '<a href="/intel#knowledge">'+statCard("已发布知识",ops.knowledge_published,"ok")+'</a></div>';
+      } else { html += '<p class="muted">运营汇总暂不可用，请稍后重试。</p>'; }
+      html += '<p><a href="#/integrations">软件对接</a> · 已连接 '+esc(c.connected)+' / '+esc(c.integrations_total)+' · 异常 '+esc(c.abnormal)+'</p>';
       var rt = data.runtime || {};
       var dep = data.deployment || {};
       html += '<div class="section-title"><h3>系统状态</h3></div>';
@@ -275,7 +278,7 @@
       var i = data.integration;
       var creds = data.credentials || [];
       if (i.is_mcp) {
-        renderMcpDetail(i, data.mcp || {});
+        renderMcpDetail(i, data.mcp || {}, data.test_listings);
         return;
       }
 
@@ -636,7 +639,7 @@
     return '<div class="mcp-kv"><span class="mcp-k">' + esc(label) + '</span><span class="mcp-v">' + (value || "—") + "</span></div>";
   }
 
-  function renderMcpDetail(i, mcp) {
+  function renderMcpDetail(i, mcp, testListings) {
     state.currentKey = i.key;
     var html = '<div class="section-title"><h3>' + esc(i.name) + " " + badge(i.status) +
       '</h3><a class="btn btn-ghost btn-sm" href="#/integrations">返回列表</a></div>';
@@ -710,8 +713,38 @@
     }
     html += "</div>";
 
+    if (testListings) {
+      html += '<div class="card"><h3>测试连接 · 同 ASIN 双店核对</h3>' +
+        '<p>使用当前测试连接。依次填写第一家店的两个不同 MSKU 商品编号和第二家店的一个商品编号，均须为同一 ASIN。只核对匹配和字段覆盖。</p>' +
+        '<form id="test-listings"><div class="row">' +
+        ["店铺 A 商品一","店铺 A 商品二","店铺 B 商品"].map(label =>
+          '<label class="field">'+label+'<input required name="id" placeholder="pc_…" autocomplete="off"></label>').join("") +
+        '</div><button class="btn" type="submit">只读核对</button><p role="status"></p></form></div>';
+    }
     view.innerHTML = html;
     bindMcpDetail(i, mcp);
+    if (testListings) {
+      const form = document.getElementById("test-listings");
+      const button = form.querySelector("button"), result = form.querySelector("p");
+      form.oninput = () => { result.textContent = ""; };
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        const ids = new FormData(form).getAll("id").map(id=>id.trim());
+        button.disabled = true;
+        result.textContent = "正在核对两个店铺…";
+        try {
+          const {coverage:c} = await api("/api/intel/live/test-listings",{method:"POST",body:{ids}});
+          const status = ok => ok ? "有数据" : "未验证";
+          result.textContent = "商品匹配 " + c.listing.filter(Boolean).length + "/3 · " +
+            c.stores.map((row,index)=> "店铺 " + (index ? "B" : "A") + " 业绩 " + status(row.performance) + "，利润 " + status(row.profit)).join(" · ");
+        } catch (error) { result.textContent = error.message; }
+        finally {
+          button.disabled = false;
+          if (new FormData(form).getAll("id").some((v,i)=>v.trim()!==ids[i])) result.textContent="商品已变更，请重新核对";
+        }
+      };
+    }
   }
 
   function mcpShowResult(kind, title, message, hint, stages) {

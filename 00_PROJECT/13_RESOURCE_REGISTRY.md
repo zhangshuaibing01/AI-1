@@ -53,3 +53,8 @@
 - 生产 D1 `ai-1-db`：新增 14 张 P06 表 + `data_source_capabilities`；20 项巡检、13 条数据源能力。
 - 新路由：`/intel`、`/api/intel/*`。
 - 未新增付费服务、未改密钥、未触碰 1122 及其他 Cloudflare 项目。
+
+
+## V2 开发分支
+
+[十二页需求与验收矩阵](29_V2_IMPLEMENTATION_PLAN.md) · [首批实现及限制](34_V2_EXECUTION_REPORT.md)。保留原安全与数据边界。内置模型 API 独立于官方账号接入，禁止混用验证结果。

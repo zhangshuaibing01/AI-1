@@ -87,11 +87,20 @@
     <button data-tab="profile" class="active">产品档案</button>
     <button data-tab="calendar">运营日历</button>
     <button data-tab="logs">运营日志</button>
-    <button data-tab="inventory">库存情况</button>
+    <button data-tab="ads">关键词与广告</button>
+    <button data-tab="profit">价格与利润</button>
+    <button data-tab="inventory">库存与货件</button>
     <button data-tab="competitors">竞品监控</button>
   </div>
 
   <section id="tab-profile" class="op-section show">
+    <div class="panel">
+      <h3>领星实时数据</h3>
+      <button type="button" class="btn btn-primary" id="read-live" disabled>读取领星数据</button>
+      <p class="muted" id="live-status" role="status">按需读取，不更新已保存的快照。</p>
+      <div class="cards" id="live-cards"></div>
+    </div>
+    <h3>已保存的快照与预测</h3>
     <div class="cards" id="metric-cards"></div>
     <div class="panel"><h3>产品档案</h3><div class="kv" id="profile-kv"></div></div>
     <div class="panel"><h3>标签</h3><div id="profile-tags"></div></div>
@@ -119,7 +128,19 @@
     </div>
   </section>
 
+  <section id="tab-ads" class="op-section">
+    <div class="panel">
+      <h3>关键词与广告</h3>
+      <p class="muted">关键词按 ASIN 查询。广告活动为整个店铺的数据，金额采用报表原币。零订单不计算每单成本。</p>
+      <button type="button" class="btn btn-primary" id="read-ads">读取领星广告报表</button>
+      <div id="ads-results" aria-live="polite"></div>
+    </div>
+  </section>
+  <section id="tab-profit" class="op-section">
+<form class="panel" id="pricing"><h3>贡献利润测算</h3><p class="muted">同币种、同周期，每单至少一件。收入扣除佣金、逐件成本和广告费，未计固定开支。仅供试算，不保存或调价。</p><p id="pricing-source"></p><div class="form-grid"><label>单件售价<input style="width:100%" required name="price" type="number" min="0" step="any"></label><label>单件综合成本（不含佣金及广告）<input style="width:100%" required name="cost" type="number" min="0" step="any"></label><label>佣金率（%）<input style="width:100%" required name="rate" type="number" min="0" step="any"></label><label>总销量（件）<input style="width:100%" required name="units" type="number" min="0" step="1"></label><label>广告费<input style="width:100%" required name="spend" type="number" min="0" step="any"></label><label>广告归因订单<input style="width:100%" required name="orders" type="number" min="0" step="1"></label></div><p><button type="submit" class="btn btn-primary">计算方案</button></p><div aria-live="polite" style="overflow:auto;max-height:420px"></div></form>
+  </section>
   <section id="tab-inventory" class="op-section">
+<form class="panel" id="projection"><h3>90 天库存推演</h3><p class="muted">按店铺业务日期填写。每天先转可售再扣需求，缺口按丢失销量处理。仅到港或在途不计入。手工方案不写入正式计划。</p><p id="projection-source"></p><div class="form-grid"><label>起算日<input name="start" required type="date"></label><label>期初可售<input style="width:100%" required name="opening" type="number" min="0" step="1"></label><label>常规日需求<input style="width:100%" required name="daily" type="number" min="0" step="1"></label><label>安全库存<input style="width:100%" required name="safety" type="number" min="0" step="1"></label><label class="full">活动及货件调整（每行填写 YYYY-MM-DD 当日总需求 当日转可售量）<textarea style="width:100%" rows="3" name="changes"></textarea></label></div><p><button type="submit" class="btn btn-primary">计算方案</button></p><div aria-live="polite" style="overflow:auto;max-height:420px"></div></form>
     <div class="periods" id="periods">
       <button data-period="7">7 天</button><button data-period="14" class="active">14 天</button><button data-period="30">30 天</button>
     </div>
@@ -189,6 +210,7 @@
   </div>
 </div>
 
-<script src="/product.js"></script>
+<script src="/workspace.js"></script>
+<script type="module" src="/product.js"></script>
 </body>
 </html>

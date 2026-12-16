@@ -46,14 +46,17 @@ export async function handleProductsApi(request: Request, env: Env, url: URL): P
     const storeId = (body.store_id || "").trim();
     if (!storeId) return fail(400, "STORE_REQUIRED", "缺少 store_id");
     const offset = Number(body.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || (offset > 0 && !body.job_id)) {
+      return fail(400, "SYNC_OFFSET_INVALID", "分页位置或任务编号无效");
+    }
+    let jobId = body.job_id || "";
     try {
-      let jobId = body.job_id || "";
-      if (!jobId || offset === 0) jobId = await products.startSync(env, storeId);
+      if (offset === 0) jobId = await products.startSync(env, storeId);
       const progress = await products.syncBatch(env, storeId, offset, jobId);
       return ok({ progress });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "同步失败";
-      if (body.job_id) await products.failSync(env, storeId, body.job_id, msg);
+      if (jobId && msg !== "SYNC_JOB_MISMATCH") await products.failSync(env, storeId, jobId, msg);
       return fail(502, "SYNC_FAILED", `同步失败：${msg}`);
     }
   }

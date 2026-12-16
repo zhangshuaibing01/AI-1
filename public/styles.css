@@ -482,3 +482,21 @@ td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, mon
   .mcp-head { flex-direction: column; }
   .mcp-k { flex-basis: 92px; min-width: 92px; }
 }
+
+/* Unified business navigation */
+.sidebar,.workspace-nav { background:#192538; overflow-y:auto; }
+.workspace-nav {position:fixed; inset:0 auto 0 0; width:232px; padding:12px 10px; z-index:20; box-sizing:border-box;}
+.workspace-brand {color:white;font-size:16px;font-weight:700;padding:12px 14px 24px}
+.workspace {padding-left:232px; background:#f3f5f9;color:#1c293d;}
+.workspace-nav a,.sidebar .nav a {display:flex;align-items:center;gap:12px;min-height:40px;padding:9px 14px;border-radius:8px;color:#d6e0ee;font-size:14px;text-decoration:none;white-space:nowrap;}
+.workspace-nav a span,.sidebar .nav a[data-page] span {font:12px monospace;opacity:.68}
+.workspace-nav a:hover,.sidebar .nav a:hover {background:#263956;color:white}
+.workspace-nav a.active,.sidebar .nav a.active {background:#304a75;color:white;font-weight:600}
+.workspace .panel,.workspace .card {border-color:#e0e6ee;box-shadow:0 2px 6px #19253804}
+.workspace .op-shell,.workspace .pc-shell,.workspace .intel-shell,.workspace .cal-shell,.workspace .ai-wrap {min-width:0;max-width:1600px;width:100%;box-sizing:border-box;}
+@media(max-width:900px){
+  body.workspace{padding-left:0}
+  .workspace-nav{position:sticky;top:0;width:100%;display:flex;align-items:center;overflow:auto;padding:6px 10px;gap:3px}
+  .workspace-brand{display:none}
+  .workspace-nav a{font-size:13px;padding:8px 12px;gap:6px}
+}

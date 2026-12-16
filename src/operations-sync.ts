@@ -38,7 +38,21 @@ export async function runDailySync(env: Env): Promise<{ ran: boolean; stores: nu
     const storeRow = await env.DB.prepare("SELECT product_count FROM product_stores WHERE integration_key=? AND store_id=?")
       .bind(products.INTEGRATION_KEY, storeId).first<{ product_count: number }>();
     if (!productJob) productJob = await products.startSync(env, storeId);
-    const progress = await products.syncBatch(env, storeId, offset, productJob, BATCH);
+    let progress: products.SyncProgress;
+    try {
+      progress = await products.syncBatch(env, storeId, offset, productJob, BATCH);
+    } catch (error) {
+      // Restart a broken cursor on the next run. A network error keeps the cursor.
+      if (error instanceof Error && error.message.startsWith("SYNC_")) {
+        if (error.message !== "SYNC_JOB_MISMATCH") {
+          await products.failSync(env, storeId, productJob, error.message);
+        }
+        await env.DB.prepare(
+          "UPDATE operation_settings SET value='',updated_at=? WHERE key='auto_sync_job' AND value=?"
+        ).bind(ops.nowIso(),productJob).run();
+      }
+      throw error;
+    }
     const done = progress.done;
     await env.DB.batch([
       env.DB.prepare("INSERT INTO operation_settings (key,value,updated_at) VALUES ('auto_sync_store',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(done ? "" : storeId, ops.nowIso()),

@@ -452,6 +452,7 @@ export async function handleApi(request: Request, env: Env, url: URL): Promise<R
         activeCredential: loaded.active
       }),
       credentials: loaded.creds.map(publicCredential),
+      test_listings: env.APP_ENV === "test" && loaded.integration.key === "lingxing-mcp",
       mcp: mcpState
     });
   }
