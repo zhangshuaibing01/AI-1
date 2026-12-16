@@ -14,7 +14,7 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
   page.setDefaultTimeout(7000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
-  const stores=["a","b"].map(store_id=>({store_id,store_name:store_id,product_count:1}));
+  const stores=["a","b"].map((store_id,i)=>({store_id,store_name:store_id,product_count:1,marketplace_id:i?"UK":"US",country_code:i?"GB":"US"}));
   const item=store_id=>({store_id,sku:"SKU-"+store_id,id:store_id,asin:"same",node_type:"standalone"});
   let release, started;
   const wait=new Promise(resolve=>release=resolve);
@@ -25,7 +25,7 @@ for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width
     const req=route.request();
     const url=new URL(req.url()), path=url.pathname;
     if (req.method()!=="GET") writes.push(path);
-    if (/^\/(products?\.(js|html)|workspace\.js|scenario-math\.js|styles\.css|page-shell\.(js|css)|product-catalog\.js|page-workspaces\.js|product-context\.js|data-status\.js)$/.test(path)) {
+    if (/^\/(products?\.(js|html)|workspace\.js|scenario-math\.js|styles\.css|page-shell\.(js|css)|product-catalog\.js|page-workspaces\.js|product-context\.js|data-status\.js|integrations-sections\.js)$/.test(path)) {
       return route.fulfill({body:readFileSync("public"+path),contentType:path.endsWith("js")?"text/javascript":path.endsWith("css")?"text/css":"text/html; charset=utf-8"});
     }
     let json={stores,items:[],forecast:{}};
