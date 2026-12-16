@@ -8,6 +8,7 @@
  */
 
 import { handleApi } from "./api";
+import { handleModelsApi } from "./models-api";
 import { handleMcpRequest } from "./gateway";
 import { runDailySync } from "./operations-sync";
 import { runDueTasks } from "./intelligence";
@@ -52,6 +53,11 @@ export default {
     const pathname = url.pathname;
 
     try {
+      // P08-005-A：内置模型网关（模型配置 / 连接测试 / 对话 / 用量预算 / 归属检查）
+      if (pathname === "/api/models" || pathname.startsWith("/api/models/")) {
+        return withSecurityHeaders(await handleModelsApi(request, env, url));
+      }
+
       if (pathname.startsWith("/api/")) {
         return withSecurityHeaders(await handleApi(request, env, url));
       }
