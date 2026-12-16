@@ -65,3 +65,20 @@ describe("P06 MCP 工具边界", () => {
     expect(text).not.toMatch(/deploy|github|cloudflare|数据库结构|亚马逊改价|广告修改/);
   });
 });
+
+describe("IANA business dates", () => {
+  const daily = { frequency: "daily", schedule_time: "01:30", timezone: "America/New_York" };
+  it("executes only the first occurrence in the repeated hour", () => {
+    expect(computeNextRun(daily, new Date("2026-11-01T05:00Z"))).toBe("2026-11-01T05:30:00.000Z");
+    expect(computeNextRun(daily, new Date("2026-11-01T05:30Z"))).toBe("2026-11-02T06:30:00.000Z");
+  });
+  it("shifts spring gaps and observes London summer time", () => {
+    expect(computeNextRun({...daily, schedule_time:"02:30"}, new Date("2026-03-08T05:00Z"))).toBe("2026-03-08T07:30:00.000Z");
+    expect(computeNextRun({...daily, timezone:"Europe/London"}, new Date("2026-07-01T00:00Z"))).toBe("2026-07-01T00:30:00.000Z");
+  });
+  it("rejects nonexistent dates, times and zones", () => {
+    expect(computeNextRun({...daily, frequency:"once", run_date:"2027-02-29"}, FROM)).toBeNull();
+    expect(computeNextRun({...daily, schedule_time:"24:01"}, FROM)).toBeNull();
+    expect(computeNextRun({...daily, timezone:"invalid"}, FROM)).toBeNull();
+  });
+});

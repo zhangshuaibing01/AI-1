@@ -3,12 +3,27 @@ import { profit, forecast } from "./scenario-math.js";
 function bindScenario(id, calculate) {
   const form = document.getElementById(id);
   const output = form.querySelector("[aria-live]");
-  form.addEventListener("input", () => output.replaceChildren());
+  const pin = document.createElement("button");
+  pin.type = "button";
+  pin.className = "btn btn-ghost btn-sm";
+  pin.textContent = "保留本次结果作对照";
+  pin.disabled = true;
+  const comparison = document.createElement("p");
+  comparison.className = "muted";
+  form.append(pin, comparison);
+  let summary = "";
+  pin.addEventListener("click", () => { comparison.textContent = "对照方案（仅本页） · " + summary; });
+  form.addEventListener("input", () => { output.replaceChildren(); pin.disabled = true; });
   form.addEventListener("submit", event => {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
     for (const input of form.querySelectorAll("input[type=number]")) fields[input.name] = input.valueAsNumber;
-    try { calculate(fields, output); }
+    pin.disabled = true;
+    try {
+      calculate(fields, output);
+      summary = output.firstChild.textContent;
+      pin.disabled = false;
+    }
     catch (error) { output.textContent = error.message; }
   });
 }
@@ -22,7 +37,8 @@ bindScenario("projection", (f, output) => {
   const rows = forecast(f.start,f.opening,f.daily,f.safety,f.changes);
   const first = predicate => rows.find(predicate)?.date || "期内无";
   output.textContent = "首次低于安全库存 " + first(r=>r.low) + " · 首次售罄 " + first(r=>!r.balance)
-    + " · 首次需求未满足 " + first(r=>r.short);
+    + " · 首次需求未满足 " + first(r=>r.short)
+    + " · 累计缺口 " + rows.reduce((sum,r)=>sum+r.short,0) + " · 期末可售 " + rows.at(-1).balance;
   const table = document.createElement("table");
   table.className = "op";
   const head = table.createTHead().insertRow();
@@ -153,7 +169,7 @@ bindScenario("projection", (f, output) => {
       if (!d.items.length) { box.innerHTML = '<div class="muted">还没有运营日志。</div>'; return; }
       box.innerHTML = '<table class="op"><thead><tr><th>时间</th><th>标题</th><th>类型</th><th>说明</th><th></th></tr></thead><tbody>' +
         d.items.map(function (l) {
-          return "<tr><td>" + esc(String(l.op_at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(l.title) + '</td><td>' + esc(l.op_type) + '</td><td class="muted">' + esc(l.description || "") + '</td><td><button class="btn btn-ghost btn-sm" data-edit-log="' + esc(l.id) + '">编辑</button></td></tr>';
+          return "<tr><td>" + esc(String(l.op_at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(l.title) + '</td><td>' + esc(l.op_type) + '</td><td class="muted">' + esc(l.description || "") + '</td><td><button class="btn btn-ghost btn-sm" data-edit-log="' + esc(l.id) + '">编辑</button><button class="btn btn-ghost btn-sm" data-review-log="' + esc(l.id) + '">复盘草稿</button></td></tr>';
         }).join("") + "</tbody></table>";
     });
   }
@@ -268,16 +284,28 @@ bindScenario("projection", (f, output) => {
     document.getElementById("comp-history-mask").classList.add("show");
     api("/api/operations/competitors/" + encodeURIComponent(id) + "/history?days=90&product_id=" + encodeURIComponent(productId)).then(function (d) {
       var h = d.history, price = h.price || [], own = h.own_price || [], rating = h.rating || [], acts = h.activities || [];
-      var svg = "";
-      if (price.length || own.length) {
-        var all = price.map(function (p) { return Number(p.price) || 0; }).concat(own.map(function (p) { return Number(p.price) || 0; })).concat([1]);
-        var max = Math.max.apply(null, all);
-        var min = Math.min.apply(null, all);
-        var span = max - min || 1;
-        var line = function (arr, color) {
-          return arr.length ? '<polyline points="' + arr.map(function (p, i) { var x = 20 + i * (560 / Math.max(1, arr.length - 1)); var y = 130 - ((Number(p.price) - min) / span) * 100; return x + "," + y; }).join(" ") + '" fill="none" stroke="' + color + '" stroke-width="2"></polyline>' : "";
+      const valid = p => p.currency && Number(p.price)>0 && Number.isFinite(Number(p.price)) && Number.isFinite(Date.parse(p.business_date));
+      price = price.filter(valid);
+      own = own.filter(valid);
+      const records = price.concat(own);
+      let svg = "";
+      for (const currency of new Set(records.map(p=>p.currency))) {
+        const all = records.filter(p=>p.currency===currency);
+        const dates = all.map(p=>Date.parse(p.business_date));
+        const start = Math.min(...dates), duration = Math.max(...dates)-start || 1;
+        const values = all.map(p=>Number(p.price));
+        const min = Math.min(...values), span = Math.max(...values)-min || 1;
+        const line = (arr,color,label) => {
+          const points = arr.filter(p=>p.currency===currency).map(p=>({
+            x:20+560*(Date.parse(p.business_date)-start)/duration, y:130-100*(p.price-min)/span,
+            text:esc(label+" "+p.business_date+" "+currency+" "+p.price)
+          }));
+          if (!points.length) return "";
+          return '<polyline points="'+points.map(p=>p.x+","+p.y).join(" ")+'" fill="none" stroke="'+color+'" stroke-width="2"/>'+
+            points.map(p=>'<circle cx="'+p.x+'" cy="'+p.y+'" r="3" fill="'+color+'"><title>'+p.text+'</title></circle>').join("");
         };
-        svg = '<svg class="chart" viewBox="0 0 600 160">' + line(own, "#2563eb") + line(price, "#be185d") + '</svg><div class="muted"><span style="color:#2563eb">■ 自身售价</span>　<span style="color:#be185d">■ 竞品售价</span></div>';
+        svg += '<div class="muted">'+esc(currency)+' · 蓝色为自身，红色为单个竞品样本，未接入全市场数据</div>'+
+          '<svg class="chart" viewBox="0 0 600 160">'+line(own,"#2563eb","自身")+line(price,"#be185d","竞品")+'</svg>';
       }
       var latestRating = rating.length ? rating[rating.length - 1] : null;
       document.getElementById("comp-history-body").innerHTML =
@@ -322,10 +350,24 @@ bindScenario("projection", (f, output) => {
     b.addEventListener("click", function () { document.getElementById(b.getAttribute("data-close")).classList.remove("show"); });
   });
   document.getElementById("log-list").addEventListener("click", function (e) {
-    var b = e.target.closest("[data-edit-log]"); if (!b) return;
+    var b = e.target.closest("[data-edit-log],[data-review-log]");
+    if (!b || b.disabled) return;
+    var reviewId = b.getAttribute("data-review-log");
+    if (reviewId && !confirm("将这条操作的记录和跟进内容保存为产品知识草稿？审核发布前不会用于执行。")) return;
+    b.disabled = true;
     api("/api/operations/logs?product_id=" + encodeURIComponent(productId)).then(function (d) {
-      var l = d.items.filter(function (x) { return x.id === b.getAttribute("data-edit-log"); })[0]; if (l) openLogModal(l);
-    });
+      const log = d.items.find(x => x.id === (reviewId || b.getAttribute("data-edit-log")));
+      if (!log) throw Error("未找到记录，请刷新");
+      if (!reviewId) return openLogModal(log);
+      const body = ["记录 " + log.id, "操作时间 " + log.op_at, "操作 " + log.title,
+        "原因 " + (log.reason || "未记录"), "操作前 " + (log.before_state || "未记录"),
+        "操作后 " + (log.after_state || "未记录"), "后续观察 " + (log.follow_up || "待补充")].join("\n");
+      return api("/api/intel/knowledge", {method:"POST",body:{
+        title:("复盘 · " + log.title).slice(0,100), category:"experience", source_type:"operation_log",
+        scope_product_id:log.product_id, status:"draft", body
+      }}).then(function () { b.textContent="已生成草稿"; banner("已保存到知识库草稿，请补充观察结果并审核","info"); });
+    }).catch(function (error) { banner(error.message,"error"); })
+      .finally(function () { b.disabled = b.textContent === "已生成草稿"; });
   });
   document.getElementById("periods").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-period]"); if (!b) return;

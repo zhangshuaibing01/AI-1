@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyListing, productId, recordKeyOf } from "../../src/products";
+import { classifyListing, productId, recordKeyOf, validateListingPage } from "../../src/products";
 
 describe("产品父子关系分类", () => {
   it("parent_asin 为空 → 待识别，不能当独立产品", () => {
@@ -44,5 +44,20 @@ describe("产品 ID 与店铺隔离", () => {
     const a = await productId("lingxing-mcp", "6366", "msku:ABC");
     const b = await productId("lingxing-mcp", "6240", "msku:ABC");
     expect(a).not.toBe(b);
+  });
+});
+
+describe("同步完整性",()=>{
+  const row = {store_id:1,asin:"A",msku:"one"};
+  it("accepts two distinct SKUs for one ASIN",()=>{
+    expect(validateListingPage("1",0,2,{total:"2",list:[row,{...row,msku:"two"}]}).total).toBe(2);
+    expect(recordKeyOf({asin:"A"})).toBeNull();
+  });
+  it("stops before saving mixed stores, duplicate keys or ambiguous empty pages",()=>{
+    for(const list of [[row,{...row,store_id:2}],[row,row],[{...row,sid:2}],[]]){
+      expect(()=>validateListingPage("1",0,2,{total:list.length,list})).toThrow();
+    }
+    expect(()=>validateListingPage("1",1,2,{total:3,list:[row]},2)).toThrow();
+    expect(()=>validateListingPage("1",0,2,{list:[row]})).toThrow();
   });
 });

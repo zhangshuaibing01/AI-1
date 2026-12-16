@@ -3,6 +3,7 @@
  * 权限模型只有 Read / Write 两个开关，不按业务类别或工具逐个授权。
  */
 
+import { getIntegration } from "./db";
 import * as aiDb from "./ai-db";
 import { syncRegistryFromProfile } from "./gateway";
 import type { Env } from "./types";
@@ -104,6 +105,7 @@ export async function handleAiApi(request: Request, env: Env, url: URL): Promise
 
   /* 平台目录与网关概览 */
   if (path === "/api/ai/overview" && method === "GET") {
+    const model = await getIntegration(env.DB,"ai-models");
     const accounts = await aiDb.listAiAccounts(env.DB);
     const tools = await aiDb.listToolRegistry(env.DB);
     const logs = await aiDb.listCallLogs(env.DB, 5);
@@ -121,6 +123,11 @@ export async function handleAiApi(request: Request, env: Env, url: URL): Promise
         token_days: 90
       },
       platforms: PLATFORMS,
+      builtin_model: {
+        status: model?.status ?? "unconfigured",
+        adapter: model?.adapter ?? "unsupported",
+        last_checked_at: model?.last_checked_at ?? null
+      },
       counts: {
         accounts: accounts.length,
         active: accounts.filter((a) => a.status !== "disabled" && a.status !== "revoked").length,

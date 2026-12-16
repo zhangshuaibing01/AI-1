@@ -1,4 +1,4 @@
-import { completeSum, selectLiveRow } from "./live-identity";
+import { completeSum, selectLiveRow, usablePage } from "./live-identity";
 /**
  * P06-002 领星 MCP 实时数据层。
  *
@@ -185,12 +185,13 @@ export interface LiveListing {
   fetched_at: string;
 }
 
-export async function fetchListing(env: Env, storeId: string, asin: string): Promise<LiveResult<LiveListing>> {
+export async function fetchListing(env: Env, storeId: string, asin: string, msku?: string): Promise<LiveResult<LiveListing>> {
   return await callRead("listing", env, "erp_listing", {
     sids: storeId, search_field: "asin", search_value: [asin], offset: 0, length: 10, pvi_ids: ""
   }, (data) => {
     const list = rowsOf(data);
-    const row = selectLiveRow(list, asin, { kind: "listing", storeId });
+    if (!usablePage(data, list.length, 10)) return null;
+    const row = selectLiveRow(list, asin, { kind: "listing", storeId, msku });
     if (!row) return null;
     const small = rankList(row.small_rank);
     return {
@@ -223,7 +224,9 @@ export async function fetchPerformance(env: Env, storeId: string, asin: string, 
     summary_field: "asin", turn_on_summary: 1, currency_code: currency
   };
   return await callRead("performance", env, "query_product_performance_asin_lists", params, (data) => {
-    const row = selectLiveRow(rowsOf(data), asin, { kind: "performance", storeId });
+    const list = rowsOf(data);
+    if (!usablePage(data, list.length, 2)) return null;
+    const row = selectLiveRow(list, asin, { kind: "performance", storeId });
     if (!row) return null;
     const ads = num(row.ad_sales_amount) ?? completeSum(num(row.ads_sp_sales), num(row.ads_sd_sales));
     const spend = num(row.spend) ?? completeSum(num(row.ads_sp_cost), num(row.ads_sd_cost), num(row.shared_ads_sb_cost), num(row.shared_ads_sbv_cost));
@@ -256,6 +259,7 @@ export async function fetchProfit(env: Env, storeId: string, asin: string, days 
   };
   return await callRead("profit", env, "query_order_profit_list", params, (data) => {
     const list = rowsOf(data);
+    if (!usablePage(data, list.length, 5)) return null;
     const row = selectLiveRow(list, asin, { kind: "profit", storeId });
     const src = (row?.total_sum as Record<string, unknown> | undefined) || row;
     if (!src) return null;
@@ -289,7 +293,8 @@ export async function fetchAds(env: Env, storeId: string, _asin: string, days = 
   const shops = await callLingxing(env, "ad_auth_shops", {});
   if (!shops.ok || !shops.data) return failure("ads", shops.errorCode || "UPSTREAM_NO_DATA");
   const shopList = asList((shops.data as Record<string, unknown>).data).length ? asList((shops.data as Record<string, unknown>).data) : asList((shops.data as Record<string, unknown>).list);
-  const shop = shopList.find((x) => str(x.sid) === storeId);
+  const matches = shopList.filter(x => str(x.sid) === storeId);
+  const shop = matches.length === 1 && str(matches[0].profile_id).trim() ? matches[0] : null;
   if (!shop) return failure("ads", "PROFILE_NOT_FOUND");
   const profileId = str(shop.profile_id);
   const reportDate = `${today(-days)} - ${today(0)}`;
@@ -299,19 +304,26 @@ export async function fetchAds(env: Env, storeId: string, _asin: string, days = 
   if (!camp.ok || !camp.data) return failure("ads", camp.errorCode || "UPSTREAM_NO_DATA");
   const rows = rowsOf(camp.data);
   const real = rows.filter((x) => str(x.campaign_id));
+  if (!usablePage(camp.data, rows.length, 1000) ||
+      real.some(x => x.profile_id !== undefined && str(x.profile_id) !== profileId)) {
+    return failure("ads", "FIELD_INCOMPLETE");
+  }
   const campaigns: LiveAdsCampaign[] = real.map((x) => ({
     campaign_id: str(x.campaign_id), name: str(x.name), state: str(x.state),
     budget: num(x.budget), daily_budget: num(x.daily_budget), spend: num(x.spends), sales: num(x.sales),
     clicks: num(x.clicks), impressions: num(x.impressions), orders: num(x.orders), acos: num(x.acos), roas: num(x.roas),
     over_budget: x.over_budget_data ?? null
   }));
-  const spend = campaigns.reduce((a, x) => a + (x.spend ?? 0), 0);
-  const sales = campaigns.reduce((a, x) => a + (x.sales ?? 0), 0);
-  const budget = campaigns.reduce((a, x) => a + (x.budget ?? 0), 0);
+  const spend = completeSum(...campaigns.map(x => x.spend));
+  const sales = completeSum(...campaigns.map(x => x.sales));
+  const budget = completeSum(...campaigns.map(x => x.budget));
   const groupRes = await callLingxing(env, "ad_campaign_group_report", {
     profile_ids: [profileId], report_date: reportDate, page: 1, length: 200, sort_type: "desc", sort_field: "spends"
   });
   const groupRows = groupRes.ok && groupRes.data ? rowsOf(groupRes.data).filter((x) => str(x.ad_group_id)) : [];
+  if (groupRows.some(x => x.profile_id !== undefined && str(x.profile_id) !== profileId)) {
+    return failure("ads", "FIELD_INCOMPLETE");
+  }
   const groups = groupRows.map((x) => ({
     ad_group_id: str(x.ad_group_id), campaign_id: str(x.campaign_id), name: str(x.name), state: str(x.state),
     spend: num(x.spends), sales: num(x.sales), clicks: num(x.clicks), impressions: num(x.impressions),
@@ -321,8 +333,8 @@ export async function fetchAds(env: Env, storeId: string, _asin: string, days = 
     ok: true, data: {
       profile_id: profileId, campaigns, campaign_count: campaigns.length,
       budget_total: budget, spend_total: spend, sales_total: sales,
-      acos: sales ? Math.round((spend / sales) * 10000) / 10000 : null,
-      roas: spend ? Math.round((sales / spend) * 100) / 100 : null,
+      acos: sales && spend !== null ? Math.round((spend / sales) * 10000) / 10000 : null,
+      roas: spend && sales !== null ? Math.round((sales / spend) * 100) / 100 : null,
       over_budget_count: campaigns.filter((x) => x.over_budget).length,
       groups, group_count: groups.length, scope: "store", asin_filter_supported: false,
       note: "领星广告活动/广告组报表当前只能按店铺读取，asin/sku 过滤参数未生效，不能声称已按 ASIN 隔离。",
@@ -344,6 +356,7 @@ export async function fetchCompetitor(env: Env, asin: string): Promise<LiveResul
     offset: 0, length: 3, search_field: "asin", search_value: asin
   }, (data) => {
     const list = rowsOf(data);
+    if (!usablePage(data, list.length, 3)) return null;
     const row = selectLiveRow(list, asin, { kind: "competitor" });
     if (!row) return null;
     return {
@@ -401,7 +414,10 @@ export async function fetchKeywordRanking(env: Env, asin: string): Promise<LiveR
   return await callRead("promotion_words", env, "query_erp_keyword_ranking_asin", {
     search_value: asin, offset: 0, length: 5
   }, (data) => {
-    const row = rowsOf(data).find((x) => str(x.asin) === asin);
+    const rows = rowsOf(data);
+    if (!usablePage(data, rows.length, 5)) return null;
+    const row = selectLiveRow(rows, asin, { kind: "competitor" });
+    if (!row && rows.length) return null;
     if (!row) return { asin, tracked: false, keyword_count: 0, country: "", fetched_at: new Date().toISOString() };
     return { asin, tracked: true, keyword_count: num(row.kw_num), country: str(row.country), fetched_at: new Date().toISOString() };
   });
@@ -443,10 +459,10 @@ export interface LiveProductSnapshot {
   errors: LiveError[]; completeness: "complete" | "partial" | "insufficient";
 }
 
-export async function fetchLiveProduct(env: Env, input: { productId: string; storeId: string; asin: string; mid?: number | null; currency?: string; include?: string[] }): Promise<LiveProductSnapshot> {
+export async function fetchLiveProduct(env: Env, input: { productId: string; storeId: string; asin: string; msku?: string; mid?: number | null; currency?: string; include?: string[] }): Promise<LiveProductSnapshot> {
   const include = new Set(input.include || ["listing", "performance", "profit", "ads", "competitor", "shipments", "keyword"]);
   const errors: LiveError[] = [];
-  const listingRes = await fetchListing(env, input.storeId, input.asin);
+  const listingRes = await fetchListing(env, input.storeId, input.asin, input.msku);
   let listing: LiveListing | null = null;
   if (listingRes.ok && listingRes.data) listing = listingRes.data;
   else if (listingRes.error) errors.push(listingRes.error);
@@ -468,7 +484,8 @@ export async function fetchLiveProduct(env: Env, input: { productId: string; sto
   if (include.has("keyword")) tasks.push(run(fetchKeywordRanking(env, input.asin), (v) => { keyword = v; }));
   await Promise.all(tasks);
   const sections = [listing, performance, profit, ads, competitor, shipments, age, keyword].filter((x) => x !== null).length;
-  const completeness = sections >= 4 ? "complete" : sections >= 2 ? "partial" : "insufficient";
+  include.add("listing");
+  const completeness = sections === include.size && errors.length === 0 ? "complete" : sections ? "partial" : "insufficient";
   return {
     product_id: input.productId, store_id: input.storeId, asin: input.asin, fetched_at: new Date().toISOString(), source: "lingxing-mcp",
     listing, performance, profit, ads, competitor, shipments, inventory_age: age, keyword,
@@ -484,7 +501,8 @@ export async function fetchSearchTerms(env: Env, storeId: string, parentAsin: st
   const shops = await callLingxing(env, "ad_auth_shops", {});
   if (!shops.ok || !shops.data) return failure("search_term", shops.errorCode || "UPSTREAM_NO_DATA");
   const shopList = asList((shops.data as Record<string, unknown>).data).length ? asList((shops.data as Record<string, unknown>).data) : asList((shops.data as Record<string, unknown>).list);
-  const shop = shopList.find((x) => str(x.sid) === storeId);
+  const matches = shopList.filter(x => str(x.sid) === storeId);
+  const shop = matches.length === 1 && str(matches[0].profile_id).trim() ? matches[0] : null;
   if (!shop) return failure("search_term", "PROFILE_NOT_FOUND");
   return await callRead("search_term", env, "ad_campaign_search_term_report", {
     profile_ids: [str(shop.profile_id)], report_date: `${today(-days)} - ${today(0)}`,

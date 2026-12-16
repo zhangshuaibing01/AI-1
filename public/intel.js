@@ -409,6 +409,11 @@
     document.getElementById("modal-close").onclick=closeModal;
     document.getElementById("modal-cancel").onclick=closeModal;
     document.getElementById("modal-save").onclick=function(){if(!state.modalSave)return;try{var p=state.modalSave();if(p&&p.catch)p.catch(function(e){banner(e.message,"error");});}catch(e){banner(e.message,"error");}};
-    loadTasks();loadRuns();loadConflicts();
+    function openSection(){
+      const name = location.hash.slice(1);
+      switchTab(["tasks","inspections","assistant","knowledge"].includes(name) ? name : "tasks");
+    }
+    window.addEventListener("hashchange", openSection);
+    openSection();
   });
 })();

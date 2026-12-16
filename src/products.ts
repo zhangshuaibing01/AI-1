@@ -88,7 +88,7 @@ export function recordKeyOf(row: ListingRow): string | null {
   if (msku) return `msku:${msku}`;
   const asin = (row.asin || "").trim();
   const fnsku = (row.fnsku || "").trim();
-  if (asin) return `asin:${asin}:fnsku:${fnsku}`;
+  if (asin && fnsku) return `asin:${asin}:fnsku:${fnsku}`;
   return null;
 }
 
@@ -253,7 +253,33 @@ export async function startSync(env: Env, storeId: string): Promise<string> {
   return id;
 }
 
+// Validate the entire page before updating any product or deactivating old rows.
+export function validateListingPage(store: string, offset: number, limit: number,
+  page?: { total?: unknown; list?: ListingRow[] }, expected?: number) {
+  const rows = page?.list;
+  const count = page?.total;
+  const total = typeof count === "string" && /^\d+$/.test(count) ? Number(count) : count;
+  if (!Array.isArray(rows) || !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof total !== "number" || !Number.isSafeInteger(total) || total < 0 ||
+      rows.length > limit || !rows.length || offset + rows.length > total ||
+      (offset > 0 && expected !== total)) throw Error("SYNC_PAGE_INCOMPLETE");
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (!row || !store.trim() || ![row.store_id, row.sid].filter(v => v !== undefined)
+      .every(v => (typeof v === "string" || typeof v === "number") && String(v) === store)
+      || row.store_id === undefined) throw Error("SYNC_STORE_MISMATCH");
+    const key = recordKeyOf(row);
+    if (!key || keys.has(key)) throw Error("SYNC_IDENTITY_AMBIGUOUS");
+    keys.add(key);
+  }
+  return { rows, total };
+}
+
 export async function syncBatch(env: Env, storeId: string, offset: number, jobId: string, limit = PAGE_SIZE): Promise<SyncProgress> {
+  const job = await env.DB.prepare(
+    "SELECT total FROM product_sync_jobs WHERE id=? AND integration_key=? AND store_id=? AND processed=? AND status='running'"
+  ).bind(jobId, INTEGRATION_KEY, storeId, offset).first<{total:number}>();
+  if (!job) throw Error("SYNC_JOB_MISMATCH");
   const res = await callUpstream(env, INTEGRATION_KEY, "action", {
     toolId: "erp_listing",
     params: { offset, length: limit, pvi_ids: "", sids: storeId }
@@ -265,14 +291,13 @@ export async function syncBatch(env: Env, storeId: string, offset: number, jobId
     data?: { data?: { total?: number; list?: ListingRow[] } };
   };
   if (parsed.code !== 1) throw new Error(`UPSTREAM_ERROR_${parsed.code ?? "UNKNOWN"}`);
-  const rows = parsed.data?.data?.list ?? [];
-  const total = Number(parsed.data?.data?.total ?? 0);
+  const {rows,total} = validateListingPage(storeId, offset, limit, parsed.data?.data, job.total);
   const ts = nowIso();
   for (const row of rows) {
     await upsertListing(env, storeId, row, ts);
   }
   const processed = offset + rows.length;
-  const done = processed >= total || rows.length === 0;
+  const done = processed === total;
 
   await env.DB
     .prepare("UPDATE product_sync_jobs SET total = ?, processed = ? WHERE id = ?")
@@ -280,14 +305,19 @@ export async function syncBatch(env: Env, storeId: string, offset: number, jobId
     .run();
 
   if (done) {
-    await finalizeSync(env, storeId, jobId, ts);
+    await finalizeSync(env, storeId, jobId, total);
   }
   return { store_id: storeId, job_id: jobId, offset: processed, total, processed, done };
 }
 
-async function finalizeSync(env: Env, storeId: string, jobId: string, ts: string): Promise<void> {
+async function finalizeSync(env: Env, storeId: string, jobId: string, total: number): Promise<void> {
   const job = await env.DB.prepare("SELECT started_at FROM product_sync_jobs WHERE id = ?").bind(jobId).first<{ started_at: string }>();
-  const startedAt = job?.started_at ?? ts;
+  if (!job) throw Error("SYNC_JOB_MISMATCH");
+  const startedAt = job.started_at;
+  const seen = await env.DB.prepare(
+    "SELECT COUNT(*) n FROM product_catalog WHERE integration_key=? AND store_id=? AND node_type!='parent' AND last_seen_at>=?"
+  ).bind(INTEGRATION_KEY,storeId,startedAt).first<{n:number}>();
+  if (seen?.n !== total) throw Error("SYNC_COUNT_MISMATCH");
   await env.DB.batch([
     env.DB
       .prepare(
@@ -365,7 +395,7 @@ export async function listTopProducts(
   const q = (opts.q || "").trim();
   if (q) {
     where.push(
-      "(c.display_name LIKE ? OR c.sku LIKE ? OR c.asin LIKE ? OR c.fnsku LIKE ? OR EXISTS (SELECT 1 FROM product_catalog k WHERE k.parent_id = c.id AND k.is_active = 1 AND (k.display_name LIKE ? OR k.sku LIKE ? OR k.asin LIKE ? OR k.fnsku LIKE ?)))"
+      "(c.display_name LIKE ? OR c.sku LIKE ? OR c.asin LIKE ? OR c.fnsku LIKE ? OR EXISTS (SELECT 1 FROM product_catalog k WHERE k.parent_id = c.id AND k.store_id = c.store_id AND k.integration_key = c.integration_key AND k.is_active = 1 AND (k.display_name LIKE ? OR k.sku LIKE ? OR k.asin LIKE ? OR k.fnsku LIKE ?)))"
     );
     const like = `%${q}%`;
     binds.push(like, like, like, like, like, like, like, like);
@@ -381,7 +411,7 @@ export async function listTopProducts(
     .first<{ n: number }>();
   const { results } = await env.DB
     .prepare(
-      `SELECT c.*, (SELECT COUNT(*) FROM product_catalog k WHERE k.parent_id = c.id AND k.is_active = 1) AS child_count
+      `SELECT c.*, (SELECT COUNT(*) FROM product_catalog k WHERE k.parent_id = c.id AND k.store_id = c.store_id AND k.integration_key = c.integration_key AND k.is_active = 1) AS child_count
        FROM product_catalog c WHERE ${whereSql}
        ORDER BY CASE c.node_type WHEN 'parent' THEN 0 WHEN 'standalone' THEN 1 ELSE 2 END, c.asin
        LIMIT ? OFFSET ?`
@@ -397,12 +427,15 @@ export async function listTopProducts(
 }
 
 export async function listChildren(env: Env, parentId: string, offset: number, limit: number): Promise<{ items: ProductListItem[]; total: number }> {
+  const scope = `FROM product_catalog c JOIN product_catalog p ON p.id = c.parent_id
+    AND p.store_id = c.store_id AND p.integration_key = c.integration_key
+    WHERE p.id = ? AND p.is_active = 1 AND c.is_active = 1 AND p.node_type = 'parent' AND c.node_type = 'child'`;
   const totalRow = await env.DB
-    .prepare("SELECT COUNT(*) AS n FROM product_catalog WHERE parent_id = ? AND is_active = 1")
+    .prepare(`SELECT COUNT(*) AS n ${scope}`)
     .bind(parentId)
     .first<{ n: number }>();
   const { results } = await env.DB
-    .prepare("SELECT * FROM product_catalog WHERE parent_id = ? AND is_active = 1 ORDER BY sku LIMIT ? OFFSET ?")
+    .prepare(`SELECT c.* ${scope} ORDER BY c.sku, c.id LIMIT ? OFFSET ?`)
     .bind(parentId, limit, offset)
     .all<ProductRow>();
   const rows = results ?? [];

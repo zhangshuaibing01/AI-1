@@ -19,14 +19,16 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
   const q = url.searchParams;
   try {
     if (path === "/api/intel/overview" && method === "GET") {
+      const businessDay = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
+      const start = Date.parse(businessDay + "T00:00:00+08:00");
       const [t, i, f, p, d] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) n FROM ai_tasks").first<{ n: number }>(),
         env.DB.prepare("SELECT COUNT(*) n FROM inspection_items WHERE enabled=1").first<{ n: number }>(),
-        env.DB.prepare("SELECT COUNT(*) n FROM inspection_findings WHERE checked_at>=?").bind(`${intel.today()}T00:00:00`).first<{ n: number }>(),
+        env.DB.prepare("SELECT COUNT(*) n FROM inspection_findings WHERE checked_at>=? AND checked_at<?").bind(new Date(start).toISOString(), new Date(start + 86400000).toISOString()).first<{ n: number }>(),
         env.DB.prepare("SELECT COUNT(*) n FROM ai_plan_versions WHERE status IN ('draft','partial')").first<{ n: number }>(),
         env.DB.prepare("SELECT COUNT(*) n FROM knowledge_documents WHERE status='published'").first<{ n: number }>()
       ]);
-      return ok({ tasks: t?.n || 0, inspections: i?.n || 0, findings_today: f?.n || 0, plans_open: p?.n || 0, knowledge_published: d?.n || 0, task_types: intel.TASK_TYPES, results: intel.INSPECTION_RESULTS, categories: intel.KNOWLEDGE_CATEGORIES });
+      return ok({ business_day: businessDay, timezone: "Asia/Shanghai", tasks: t?.n || 0, inspections: i?.n || 0, findings_today: f?.n || 0, plans_open: p?.n || 0, knowledge_published: d?.n || 0, task_types: intel.TASK_TYPES, results: intel.INSPECTION_RESULTS, categories: intel.KNOWLEDGE_CATEGORIES });
     }
 
     if (path === "/api/intel/products" && method === "GET") {
@@ -81,7 +83,7 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
     if (path === "/api/intel/knowledge/search" && method === "GET") return ok({ search: await intel.searchKnowledge(env, q.get("q") || "", { site: q.get("site") || undefined, productId: q.get("product_id") || undefined, limit: Number(q.get("limit") || 8) }) });
     if (path === "/api/intel/knowledge/rules" && method === "GET") return ok({ rules: await intel.listKnowledgeRules(env) });
     if (path === "/api/intel/knowledge/rules" && method === "POST") return ok({ id: await intel.createKnowledgeRule(env, await bodyOf(request)) });
-    if (path === "/api/intel/knowledge/conflicts" && method === "GET") return ok({ conflicts: await intel.knowledgeConflicts(env, { site: q.get("site") || undefined, activityType: q.get("activity") || undefined }) });
+    if (path === "/api/intel/knowledge/conflicts" && method === "GET") return ok({ conflicts: await intel.knowledgeConflicts(env, { productId: q.get("product_id") || undefined, site: q.get("site") || undefined, activityType: q.get("activity") || undefined }) });
     const docMatch = path.match(/^\/api\/intel\/knowledge\/([A-Za-z0-9_]+)$/);
     if (docMatch && method === "GET") {
       const doc = await intel.getKnowledgeDoc(env, docMatch[1]);
@@ -113,6 +115,13 @@ export async function handleIntelligenceApi(request: Request, env: Env, url: URL
       return session ? ok({ session, messages }) : fail(404, "SESSION_NOT_FOUND", "会话不存在");
     }
 
+    if (path === "/api/intel/live/test-listings" && method === "POST" && env.APP_ENV === "test") {
+      const body = await bodyOf(request);
+      if (!Array.isArray(body.ids) || body.ids.length !== 3 || body.ids.some(id => typeof id !== "string" || !/^pc_[a-z0-9_]{1,64}$/.test(id))) {
+        return fail(400,"TEST_PRODUCTS_INVALID","请提供三个测试商品编号");
+      }
+      return ok({ coverage: await intel.verifyTestListings(env, body.ids) });
+    }
     if (path === "/api/intel/live/product" && method === "GET") {
       const pid = String(q.get("product_id") || "").trim();
       if (!pid) return fail(400, "PRODUCT_REQUIRED", "缺少产品");

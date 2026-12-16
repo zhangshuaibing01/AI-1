@@ -1,0 +1,67 @@
+import {beforeAll,afterAll,it,expect} from "vitest";
+import {readFileSync} from "node:fs";
+import {chromium} from "playwright-core";
+
+const enabled = process.env.CHROME_BIN || process.env.GITHUB_ACTIONS;
+let browser;
+beforeAll(async()=>{
+  if (enabled) browser=await chromium.launch({executablePath:process.env.CHROME_BIN || "/usr/bin/google-chrome",chromiumSandbox:true});
+},60000);
+afterAll(async()=>{await browser?.close();});
+
+for (const width of [1440,390]) it.skipIf(!enabled)("product workflow at "+width,async()=>{
+  const page=await browser.newPage({viewport:{width,height:900}});
+  page.setDefaultTimeout(7000);
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  const stores=["a","b"].map(store_id=>({store_id,store_name:store_id,product_count:1}));
+  const item=store_id=>({store_id,sku:"SKU-"+store_id,id:store_id,asin:"same",node_type:"standalone"});
+  let release, started;
+  const wait=new Promise(resolve=>release=resolve);
+  const firstRequest=new Promise(resolve=>started=resolve);
+  const writes=[];
+  await page.route("**/*",async route=>{
+    const req=route.request();
+    const url=new URL(req.url()), path=url.pathname;
+    if (req.method()!=="GET") writes.push(path);
+    if (/^\/(products?\.(js|html)|scenario-math\.js|styles\.css)$/.test(path)) {
+      return route.fulfill({body:readFileSync("public"+path),contentType:path.endsWith("js")?"text/javascript":path.endsWith("css")?"text/css":"text/html; charset=utf-8"});
+    }
+    let json={stores,items:[],forecast:{}};
+    if (path==="/api/products") {
+      const store=url.searchParams.get("store_id");
+      if (store==="a") { started(); await wait; }
+      json={items:[item(store)],total:1};
+    }
+    if (path==="/api/operations/product/b") json={detail:{product:item("b")}};
+    return route.fulfill({json});
+  });
+  try {
+    await page.goto("http://127.0.0.1/products.html");
+    await firstRequest;
+    await page.click('[data-store="b"]');
+    await page.waitForSelector('[data-id="b"]');
+    const response=page.waitForResponse(r=>r.url().includes("store_id=a"));
+    release();
+    await (await response).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+    expect(await page.textContent("#rows")).toContain("SKU-b");
+    expect(await page.textContent("#rows")).not.toContain("SKU-a");
+    await page.goto("http://127.0.0.1/product.html?id=b");
+    await page.click('[data-tab="profit"]');
+    async function calculate(id,fields) {
+      for(const [key,value] of Object.entries(fields)) await page.fill('#'+id+' [name='+key+']',String(value));
+      await page.click('#'+id+' button[type=submit]');
+      return page.textContent('#'+id+' [aria-live]');
+    }
+    expect(await calculate("pricing",{price:20,cost:10,rate:10,units:10,spend:30,orders:0})).toContain("贡献利润 50.00");
+    await page.click('#pricing button[type=button]');
+    expect(await calculate("pricing",{price:21})).toContain("贡献利润 59.00");
+    expect(await page.textContent("#pricing")).toContain("贡献利润 50.00");
+    await page.click('[data-tab="inventory"]');
+    expect(await calculate("projection",{start:"2027-01-01",opening:10,daily:5,safety:1,changes:"2027-01-03,5,5"})).toContain("首次需求未满足 2027-01-04");
+    expect(await page.locator("#projection tbody tr").count()).toBe(90);
+    expect(errors).toEqual([]);
+    expect(writes).toEqual([]);
+  } finally {release();await page.close();}
+},30000);

@@ -61,6 +61,10 @@
   }
 
   function renderPlatforms() {
+    const model = state.overview.builtin_model;
+    document.getElementById("model-status").textContent = !model || model.adapter === "unsupported"
+      ? "供应商适配待完成。专项分析未启用付费模型，外部账号连接不提供模型额度。"
+      : "对接状态 " + model.status + " · 最近检测 " + (model.last_checked_at || "暂无") + " · 专项模型及额度待验证";
     var box = document.getElementById("platforms");
     box.className = "";
     box.innerHTML = state.overview.platforms

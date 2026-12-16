@@ -66,10 +66,13 @@ export interface LiveProductContext {
 }
 
 async function getLiveContext(env: Env, productIdValue: string): Promise<LiveProductContext | null> {
-  const product = await env.DB.prepare("SELECT * FROM product_catalog WHERE id=?").bind(productIdValue).first<Record<string, unknown>>();
+  const product = await env.DB.prepare("SELECT * FROM product_catalog WHERE id=? AND integration_key=? AND is_active=1")
+    .bind(productIdValue, products.INTEGRATION_KEY).first<Record<string, unknown>>();
   if (!product) return null;
   const storeId = s(product.store_id);
-  const store = await env.DB.prepare("SELECT * FROM product_stores WHERE store_id=?").bind(storeId).first<Record<string, unknown>>();
+  const store = await env.DB.prepare("SELECT * FROM product_stores WHERE store_id=? AND integration_key=?")
+    .bind(storeId, products.INTEGRATION_KEY).first<Record<string, unknown>>();
+  if (!store) return null;
   const countryCode = s(store?.country_code).toUpperCase();
   return {
     product,
@@ -88,7 +91,7 @@ async function getLiveContext(env: Env, productIdValue: string): Promise<LivePro
 export async function fetchLiveForProduct(env: Env, productIdValue: string, include?: string[]): Promise<live.LiveProductSnapshot | null> {
   const ctx = await getLiveContext(env, productIdValue);
   if (!ctx || !ctx.asin) return null;
-  return await live.fetchLiveProduct(env, { productId: productIdValue, storeId: ctx.storeId, asin: ctx.asin, mid: ctx.mid, currency: ctx.currency, include });
+  return await live.fetchLiveProduct(env, { productId: productIdValue, storeId: ctx.storeId, asin: ctx.asin, msku: s(ctx.product.sku), mid: ctx.mid, currency: ctx.currency, include });
 }
 
 function liveErrorText(errors: live.LiveError[]): string {
@@ -126,44 +129,46 @@ export interface TaskInput {
   data_source?: string; config_json?: unknown; enabled?: number;
 }
 
-const TZ_OFFSET: Record<string, number> = { "Asia/Shanghai": 8, "UTC": 0, "America/New_York": -5, "Europe/London": 0, "Europe/Berlin": 1, "Asia/Tokyo": 9 };
-function tzOffsetHours(tz: string): number { return TZ_OFFSET[tz] ?? 8; }
-
+// Resolve business wall time with IANA rules. A repeated hour runs once at
+// its first occurrence. A missing spring hour shifts by the transition gap.
 export function computeNextRun(task: Pick<TaskInput, "frequency" | "schedule_time" | "schedule_day" | "run_date" | "timezone">, from = new Date()): string | null {
-  const tz = task.timezone || "Asia/Shanghai";
-  const offset = tzOffsetHours(tz);
-  const [hh, mm] = (task.schedule_time || "09:00").split(":").map(Number);
-  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
-  const local = new Date(from.getTime() + offset * 3600_000);
-  const y = local.getUTCFullYear(), mo = local.getUTCMonth(), d = local.getUTCDate();
-  const make = (year: number, month: number, day: number) => {
-    const utc = Date.UTC(year, month, day, hh - offset, mm, 0, 0);
-    return new Date(utc).toISOString();
+  const time = task.schedule_time || "09:00";
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(from.getTime())) return null;
+  const [hour, minute] = time.split(":").map(Number);
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-GB", {
+      timeZone: task.timezone || "Asia/Shanghai", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
+    });
+  } catch { return null; }
+  const wall = (at: number) => {
+    const v = Object.fromEntries(format.formatToParts(at).map(p => [p.type, Number(p.value)]));
+    return Date.UTC(v.year, v.month - 1, v.day, v.hour, v.minute);
   };
+  const day = 86400000;
+  const resolve = (target: number) => {
+    const candidates = [target - day, target + day].map(at => target - (wall(at) - at));
+    const exact = candidates.filter(at => wall(at) === target);
+    return exact.length ? Math.min(...exact) : Math.max(...candidates);
+  };
+  const local = new Date(wall(from.getTime()));
+  const start = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), hour, minute);
   if (task.frequency === "once") {
-    if (!task.run_date) return null;
-    const t = make(Number(task.run_date.slice(0, 4)), Number(task.run_date.slice(5, 7)) - 1, Number(task.run_date.slice(8, 10)));
-    return Date.parse(t) > from.getTime() ? t : null;
+    if (!task.run_date || !/^\d{4}-\d\d-\d\d$/.test(task.run_date)) return null;
+    const date = new Date(task.run_date + "T00:00:00Z");
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== task.run_date) return null;
+    const at = resolve(date.getTime() + (hour * 60 + minute) * 60000);
+    return at > from.getTime() ? new Date(at).toISOString() : null;
   }
-  if (task.frequency === "daily") {
-    let t = make(y, mo, d);
-    if (Date.parse(t) <= from.getTime()) t = make(y, mo, d + 1);
-    return t;
-  }
-  if (task.frequency === "weekly") {
-    const target = clamp(Number(task.schedule_day ?? 1), 0, 6);
-    let t = make(y, mo, d);
-    const localDow = new Date(Date.UTC(y, mo, d)).getUTCDay();
-    let add = (target - localDow + 7) % 7;
-    if (add === 0 && Date.parse(t) <= from.getTime()) add = 7;
-    t = make(y, mo, d + add);
-    return t;
-  }
-  if (task.frequency === "monthly") {
-    const target = clamp(Number(task.schedule_day ?? 1), 1, 28);
-    let t = make(y, mo, target);
-    if (Date.parse(t) <= from.getTime()) t = make(y, mo + 1, target);
-    return t;
+  const target = Number(task.schedule_day ?? 1);
+  for (let i = 0; i <= 31; i++) {
+    const date = new Date(start + i * day);
+    if (task.frequency === "weekly" && date.getUTCDay() !== clamp(target,0,6)) continue;
+    if (task.frequency === "monthly" && date.getUTCDate() !== clamp(target,1,28)) continue;
+    if (!["daily","weekly","monthly"].includes(task.frequency || "")) return null;
+    const at = resolve(date.getTime());
+    if (at > from.getTime()) return new Date(at).toISOString();
   }
   return null;
 }
@@ -238,21 +243,39 @@ export async function runTask(env: Env, taskId: string, source: "manual" | "sche
   if (!task) throw new Error("TASK_NOT_FOUND");
   if (Number(task.enabled) !== 1 && source === "schedule") return { skipped: true, reason: "disabled" };
   const ts = nowIso();
-  const key = source === "schedule" ? `${taskId}|${scheduledFor || ts.slice(0, 16)}` : `${taskId}|manual|${Date.now()}`;
   const runId = uid("trun");
+  const config = parseJson<Record<string, unknown>>(task.config_json, {}) || {};
+  const slot = s(task.next_run_at);
+  if (source === "schedule" && (!slot || slot !== scheduledFor || slot > ts || task.trigger_mode === "manual")) {
+    return { skipped: true, reason: "stale_schedule" };
+  }
+  const key = source === "schedule"
+    ? JSON.stringify([taskId, task.store_id, task.product_id, config.item_key, config.rule_version, slot])
+    : runId;
+  if (source === "schedule") {
+    // Keep the prior attempt and free its unique key only after two cron intervals.
+    const cutoff = new Date(Date.parse(ts) - 30 * 60000).toISOString();
+    await env.DB.prepare(
+      "UPDATE ai_task_runs SET status='failed',finished_at=?,error='LEASE_EXPIRED',run_key=run_key||'|'||id WHERE run_key=? AND status='running' AND started_at<=?"
+    ).bind(ts,key,cutoff).run();
+  }
   try {
     await env.DB.prepare(
       `INSERT INTO ai_task_runs (id,task_id,run_key,trigger_source,status,started_at,data_source,data_completeness) VALUES (?,?,?,?,?,?,?,?)`
     ).bind(runId, taskId, key, source, "running", ts, task.data_source || null, null).run();
-  } catch {
+  } catch (error) {
     const existing = await env.DB.prepare("SELECT * FROM ai_task_runs WHERE run_key=?").bind(key).first();
+    if (!existing) throw error;
     return { skipped: true, reason: "duplicate", run: existing };
   }
   await env.DB.prepare("UPDATE ai_tasks SET status='running', updated_at=? WHERE id=?").bind(ts, taskId).run();
+  const next = source === "schedule"
+      ? computeNextRun({ frequency: s(task.frequency), schedule_time: s(task.schedule_time), schedule_day: n(task.schedule_day) ?? undefined, run_date: s(task.run_date), timezone: s(task.timezone) })
+    : task.next_run_at;
   let result: Record<string, unknown> = {};
   try {
     const type = s(task.task_type);
-    const config = parseJson<Record<string, unknown>>(task.config_json, {});
+
     if (type === "sync_store") {
       const storeId = s(task.store_id);
       if (!storeId) throw new Error("STORE_REQUIRED");
@@ -274,21 +297,20 @@ export async function runTask(env: Env, taskId: string, source: "manual" | "sche
     const status = result.data_completeness === "insufficient" ? "insufficient" : "completed";
     const summary = s(result.summary) || (status === "insufficient" ? "数据不足，未能形成结论" : "任务执行完成");
     const finished = nowIso();
-    await env.DB.prepare(
-      `UPDATE ai_task_runs SET status=?,finished_at=?,data_completeness=?,summary=?,problems=?,ai_conclusion=?,suggestions=?,result_json=? WHERE id=?`
-    ).bind(status, finished, s(result.data_completeness) || "partial", summary, s(result.problems) || null, s(result.ai_conclusion) || null, s(result.suggestions) || null, json(result), runId).run();
-    const next = Number(task.enabled) && s(task.trigger_mode) !== "manual"
-      ? computeNextRun({ frequency: s(task.frequency), schedule_time: s(task.schedule_time), schedule_day: n(task.schedule_day) ?? undefined, run_date: s(task.run_date), timezone: s(task.timezone) })
-      : null;
-    await env.DB.prepare("UPDATE ai_tasks SET status=?,last_run_at=?,next_run_at=?,last_result=?,last_error=NULL,updated_at=? WHERE id=?")
-      .bind(status, finished, next, summary.slice(0, 500), finished, taskId).run();
+    await env.DB.batch([
+      env.DB.prepare(
+      `UPDATE ai_task_runs SET status=?,finished_at=?,data_completeness=?,summary=?,problems=?,ai_conclusion=?,suggestions=?,result_json=? WHERE id=? AND run_key=?`
+    ).bind(status, finished, s(result.data_completeness) || "partial", summary, s(result.problems) || null, s(result.ai_conclusion) || null, s(result.suggestions) || null, json(result), runId, key),
+      env.DB.prepare("UPDATE ai_tasks SET status=?,last_run_at=?,next_run_at=?,last_result=?,last_error=NULL,updated_at=? WHERE id=? AND updated_at=? AND EXISTS(SELECT 1 FROM ai_task_runs WHERE id=? AND run_key=?)")
+      .bind(status, finished, next, summary.slice(0, 500), finished, taskId, ts, runId, key)
+    ]);
     return { run_id: runId, status, summary, result };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "TASK_FAILED";
     const finished = nowIso();
     await env.DB.batch([
-      env.DB.prepare("UPDATE ai_task_runs SET status='failed',finished_at=?,error=?,summary=? WHERE id=?").bind(finished, msg.slice(0, 500), "执行失败", runId),
-      env.DB.prepare("UPDATE ai_tasks SET status='failed',last_run_at=?,last_error=?,updated_at=? WHERE id=?").bind(finished, msg.slice(0, 500), finished, taskId)
+      env.DB.prepare("UPDATE ai_task_runs SET status='failed',finished_at=?,error=?,summary=? WHERE id=? AND run_key=?").bind(finished, msg.slice(0, 500), "执行失败", runId, key),
+      env.DB.prepare("UPDATE ai_tasks SET status='failed',last_run_at=?,last_error=?,updated_at=?,next_run_at=? WHERE id=? AND updated_at=? AND EXISTS(SELECT 1 FROM ai_task_runs WHERE id=? AND run_key=?)").bind(finished, msg.slice(0, 500), finished, next, taskId, ts, runId, key)
     ]);
     return { run_id: runId, status: "failed", error: msg };
   }
@@ -297,11 +319,11 @@ export async function runTask(env: Env, taskId: string, source: "manual" | "sche
 export async function runDueTasks(env: Env): Promise<{ ran: number; skipped: number }> {
   const now = nowIso();
   const { results } = await env.DB.prepare(
-    "SELECT id FROM ai_tasks WHERE enabled=1 AND trigger_mode!='manual' AND next_run_at IS NOT NULL AND next_run_at<=? ORDER BY next_run_at LIMIT 5"
-  ).bind(now).all<{ id: string }>();
+    "SELECT id,next_run_at FROM ai_tasks WHERE enabled=1 AND trigger_mode!='manual' AND next_run_at IS NOT NULL AND next_run_at<=? ORDER BY next_run_at LIMIT 5"
+  ).bind(now).all<{ id: string; next_run_at: string }>();
   let ran = 0, skipped = 0;
   for (const row of results ?? []) {
-    const scheduledFor = now.slice(0, 16);
+    const scheduledFor = row.next_run_at;
     const r = await runTask(env, row.id, "schedule", scheduledFor);
     if (r.skipped) skipped += 1; else ran += 1;
   }
@@ -349,7 +371,7 @@ async function buildProductAnalysis(env: Env, type: string, productId?: string):
   const comps = (d.competitors || []) as Record<string, unknown>[];
   const ctx = await getLiveContext(env, pid);
   const productName = ctx?.productName || s(d.display_name) || s(d.sku) || pid;
-  const liveSnap = ctx ? await live.fetchLiveProduct(env, { productId: pid, storeId: ctx.storeId, asin: ctx.asin, mid: ctx.mid, currency: ctx.currency, include: ["listing", "performance", "profit", "competitor"] }) : null;
+  const liveSnap = ctx ? await live.fetchLiveProduct(env, { productId: pid, storeId: ctx.storeId, asin: ctx.asin, msku: s(ctx.product.sku), mid: ctx.mid, currency: ctx.currency, include: ["listing", "performance", "profit", "competitor"] }) : null;
   const problems: string[] = [];
   if (!snap) problems.push("缺少库存/销量快照");
   if (!forecast || forecast.available_qty === null) problems.push("库存预测不可用");
@@ -524,7 +546,7 @@ async function evaluateLiveItem(env: Env, item: Record<string, unknown>, product
     return { result, actual: { gross_profit: p.gross_profit, gross_margin: p.gross_margin, unit_profit: p.unit_profit, amount: p.amount, volume: p.volume, purchase_costs: p.purchase_costs, logistics_costs: p.logistics_costs, fulfillment_fee: p.fulfillment_fee, selling_fee: p.selling_fee, ad_spend: p.ad_spend, currency: p.currency, basis: p.basis, checked_at: checkedAt }, reason, analysis: "按领星订单利润口径汇总销售价、采购成本、物流成本、平台费用与广告费用；不等同于亚马逊官方利润口径。", suggestion: p.gross_profit < 0 ? "优先核对采购、物流、FBA 与广告费用，暂停亏损放量" : "保持成本监控" };
   }
   if (key === "ranking") {
-    const r = await live.fetchListing(env, ctx.storeId, ctx.asin);
+    const r = await live.fetchListing(env, ctx.storeId, ctx.asin, s(ctx.product.sku));
     if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得小类排名", suggestion: "稍后重试或检查 Listing 是否可读" };
     const l = r.data;
     if (!l.small_rank.length) return { result: "insufficient", actual: { asin: l.asin, small_rank: [] }, reason: "上游未返回该 ASIN 所属商品小类排名", suggestion: "稍后重试，不得用自然排名或大类排名代替" };
@@ -545,12 +567,14 @@ async function evaluateLiveItem(env: Env, item: Record<string, unknown>, product
     if (!r.ok || !r.data) return { result: "insufficient", actual: { error: r.error }, reason: r.error?.message || "未取得广告数据", suggestion: "确认广告账号已授权并绑定该店铺" };
     const a = r.data;
     if (key === "ad_budget") {
-      if (!a.campaign_count) return { result: "insufficient", actual: { campaign_count: 0 }, reason: "近30天该 ASIN 没有广告活动记录", suggestion: "确认广告活动是否关联该 ASIN" };
+      if (!a.campaign_count) return { result: "insufficient", actual: { campaign_count: 0 }, reason: "近30天该店铺没有广告活动记录", suggestion: "确认广告活动是否关联该 ASIN" };
+      if (a.budget_total === null || a.spend_total === null) return { result: "insufficient", actual: { scope: "store" }, reason: "店铺预算或花费字段不完整", suggestion: "请核对广告报表" };
       const over = a.budget_total !== null && a.spend_total !== null && a.spend_total > a.budget_total;
       return { result: a.over_budget_count > 0 || over ? "warning" : "normal", actual: { scope: "store", store_id: ctx.storeId, asin_filter_supported: false, campaign_count: a.campaign_count, budget_total: a.budget_total, spend_total: a.spend_total, sales_total: a.sales_total, acos: a.acos, roas: a.roas, over_budget_count: a.over_budget_count, top_campaigns: a.campaigns.slice(0, 3), note: a.note, checked_at: checkedAt }, reason: (a.over_budget_count > 0 || over ? "存在超预算或预算使用异常" : "广告活动预算与花费已读取") + "（店铺级，领星无法按 ASIN 过滤）", analysis: "按店铺活动预算与实际花费对比；领星返回的汇总空行已跳过。该报表不能按 ASIN 隔离。", suggestion: a.over_budget_count > 0 ? "核对超预算活动并调整预算或竞价" : "保持每日预算监控" };
     }
-    if (!a.group_count) return { result: "insufficient", actual: { group_count: 0 }, reason: "近30天该 ASIN 没有广告组记录", suggestion: "确认广告组是否关联该 ASIN" };
-    const zeroOrder = a.groups.filter((g) => (g.spend ?? 0) > 0 && (g.orders ?? 0) === 0);
+    if (!a.group_count) return { result: "insufficient", actual: { group_count: 0 }, reason: "近30天该店铺没有广告组记录", suggestion: "确认广告组是否关联该 ASIN" };
+    if (a.groups.some(g => g.spend === null || g.orders === null)) return { result: "insufficient", actual: { scope: "store" }, reason: "店铺广告组花费或订单不完整", suggestion: "请核对广告组报表" };
+    const zeroOrder = a.groups.filter(g => g.spend !== null && g.spend > 0 && g.orders === 0);
     return { result: zeroOrder.length ? "warning" : "normal", actual: { scope: "store", store_id: ctx.storeId, asin_filter_supported: false, group_count: a.group_count, zero_order_spend_groups: zeroOrder.length, top_groups: a.groups.slice(0, 5), note: a.note, checked_at: checkedAt }, reason: (zeroOrder.length ? `${zeroOrder.length} 个广告组有花费但无订单` : "广告组曝光、点击、花费与转化已读取") + "（店铺级，领星无法按 ASIN 过滤）", analysis: "按店铺广告组汇总曝光、点击、花费、订单、ACOS、ROAS；不调整广告，不能声称按 ASIN 隔离。", suggestion: zeroOrder.length ? "检查搜索词与否定词，必要时降低无效花费" : "保持观察" };
   }
   if (key === "ad_share") {
@@ -771,7 +795,8 @@ export async function searchKnowledge(env: Env, query: string, opts: { site?: st
   const words = query.replace(/[^\u4e00-\u9fa5A-Za-z0-9]+/g, " ").split(/\s+/).filter((w) => w.length >= 2).slice(0, 6);
   const where: string[] = ["d.status='published'", "(d.effective_to IS NULL OR d.effective_to='' OR d.effective_to>=?)", "(d.effective_from IS NULL OR d.effective_from='' OR d.effective_from<=?)"];
   const binds: unknown[] = [today(), today()];
-  if (opts.site) { where.push("(d.scope_site IS NULL OR d.scope_site='' OR d.scope_site=?)"); binds.push(opts.site); }
+  where.push("(COALESCE(d.scope_site,'') IN ('',?))", "(COALESCE(d.scope_product_id,'') IN ('',?))");
+  binds.push(opts.site || "", opts.productId || "");
   if (words.length) {
     where.push("(" + words.map(() => "c.content LIKE ?").join(" OR ") + ")");
     for (const w of words) binds.push(`%${w}%`);
@@ -793,10 +818,26 @@ export async function listDataSources(env: Env): Promise<Record<string, unknown>
   return results ?? [];
 }
 
-export async function knowledgeConflicts(env: Env, opts: { site?: string; activityType?: string } = {}): Promise<Record<string, unknown>[]> {
-  const where = ["enabled=1"]; const binds: unknown[] = [];
-  if (opts.site) { where.push("(site IS NULL OR site='' OR site=?)"); binds.push(opts.site); }
-  if (opts.activityType) { where.push("(activity_type IS NULL OR activity_type='' OR activity_type=?)"); binds.push(opts.activityType); }
+type RuleScope = { site?: string; activityType?: string; productId?: string };
+
+function applicableRules(opts: RuleScope) {
+  const where = [
+    "enabled=1", "COALESCE(site,'') IN ('',?)", "COALESCE(product_id,'') IN ('',?)",
+    "COALESCE(activity_type,'') IN ('',?)", "COALESCE(effective_from,'')<=?",
+    "(NULLIF(effective_to,'') IS NULL OR effective_to>=?)",
+    `(doc_id IS NULL OR EXISTS (
+      SELECT 1 FROM knowledge_documents d WHERE d.id=knowledge_rules.doc_id
+      AND d.status='published' AND d.version=knowledge_rules.version
+      AND COALESCE(d.scope_site,'') IN ('',?) AND COALESCE(d.scope_product_id,'') IN ('',?)
+      AND COALESCE(d.effective_from,'')<=? AND (NULLIF(d.effective_to,'') IS NULL OR d.effective_to>=?)
+    ))`
+  ];
+  const site = opts.site || "", product = opts.productId || "", date = today();
+  return { where, binds: [site, product, opts.activityType || "", date, date, site, product, date, date] };
+}
+
+export async function knowledgeConflicts(env: Env, opts: RuleScope = {}): Promise<Record<string, unknown>[]> {
+  const { where, binds } = applicableRules(opts);
   const { results } = await env.DB.prepare(`SELECT id,name,rule_type,site,activity_type,condition_json,action_json,priority,effective_from,effective_to FROM knowledge_rules WHERE ${where.join(" AND ")} ORDER BY priority`).bind(...binds).all<Record<string, unknown>>();
   const rows = results ?? [];
   const groups = new Map<string, Record<string, unknown>[]>();
@@ -813,10 +854,9 @@ export async function knowledgeConflicts(env: Env, opts: { site?: string; activi
   return out;
 }
 
-export async function checkRuleConstraints(env: Env, opts: { site?: string; activityType?: string; discountPct: number }): Promise<{ warnings: string[]; violations: string[]; rules: Record<string, unknown>[] }> {
-  const where = ["enabled=1", "rule_type IN ('activity','price')"]; const binds: unknown[] = [];
-  if (opts.site) { where.push("(site IS NULL OR site='' OR site=?)"); binds.push(opts.site); }
-  if (opts.activityType) { where.push("(activity_type IS NULL OR activity_type='' OR activity_type=?)"); binds.push(opts.activityType); }
+export async function checkRuleConstraints(env: Env, opts: RuleScope & { discountPct: number }): Promise<{ warnings: string[]; violations: string[]; rules: Record<string, unknown>[] }> {
+  const { where, binds } = applicableRules(opts);
+  where.push("rule_type IN ('activity','price')");
   const { results } = await env.DB.prepare(`SELECT * FROM knowledge_rules WHERE ${where.join(" AND ")} ORDER BY priority`).bind(...binds).all<Record<string, unknown>>();
   const warnings: string[] = []; const violations: string[] = [];
   for (const r of results ?? []) {
@@ -841,14 +881,18 @@ export async function listKnowledgeRules(env: Env): Promise<Record<string, unkno
 
 export async function createKnowledgeRule(env: Env, input: Record<string, unknown>): Promise<string> {
   const id = uid("krule");
+  const docId = s(input.doc_id);
+  const doc = docId ? await env.DB.prepare("SELECT version FROM knowledge_documents WHERE id=?")
+    .bind(docId).first<{ version: number }>() : null;
+  if (docId && !doc) throw new Error("DOCUMENT_NOT_FOUND");
   await env.DB.prepare(
     `INSERT INTO knowledge_rules (id,doc_id,rule_type,name,site,product_id,activity_type,condition_json,action_json,priority,effective_from,effective_to,version,enabled,created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,1,?)`
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`
   ).bind(id, s(input.doc_id) || null, s(input.rule_type) || "price", s(input.name) || "规则", s(input.site) || null,
     s(input.product_id) || null, s(input.activity_type) || null,
     typeof input.condition_json === "string" ? input.condition_json : json(input.condition_json ?? {}),
     typeof input.action_json === "string" ? input.action_json : json(input.action_json ?? {}),
-    Number(input.priority) || 100, s(input.effective_from) || null, s(input.effective_to) || null, nowIso()).run();
+    Number(input.priority) || 100, s(input.effective_from) || null, s(input.effective_to) || null, doc?.version ?? 1, nowIso()).run();
   return id;
 }
 
@@ -1102,7 +1146,7 @@ function formatLiveAnswer(ctx: LiveProductContext, snap: live.LiveProductSnapsho
     if (l) lines.push(`售价：${l.price ?? "—"} ${l.currency || ctx.currency}；可售库存：${l.available_qty ?? "—"}；评分：${l.rating ?? "—"}（${l.reviews ?? "—"} 评）`, `小类排名：${l.small_rank.length ? l.small_rank.map((x) => `${x.category} #${x.rank}`).join("；") : "—"}`);
     if (p) lines.push(`近30天销售额：${p.amount ?? "—"}；会话：${p.sessions ?? "—"}；Buy Box 占比：${p.buy_box_percentage ?? "—"}%；ACOS：${p.acos === null ? "—" : `${(p.acos * 100).toFixed(1)}%`}`);
     if (pf && pf.gross_profit !== null) lines.push(`近90天利润：${pf.gross_profit} ${pf.currency}；毛利率：${pf.gross_margin === null ? "—" : `${(pf.gross_margin * 100).toFixed(1)}%`}（领星口径）`);
-    if (a) lines.push(`近30天广告花费：${a.spend_total ?? "—"}；广告销售额：${a.sales_total ?? "—"}；超预算活动：${a.over_budget_count} 个`);
+    if (a) lines.push(`近30天店铺广告花费：${a.spend_total ?? "—"}；广告销售额：${a.sales_total ?? "—"}；超预算活动：${a.over_budget_count} 个`);
   }
   lines.push(`数据来源：领星 MCP 实时读取｜本次读取时间：${snap.fetched_at}｜完整度：${snap.completeness}`);
   if (snap.errors.length) lines.push(`缺失/失败字段：${liveErrorText(snap.errors)}`);
@@ -1183,12 +1227,12 @@ export async function assistantChat(env: Env, input: AssistantInput): Promise<Re
     if (!detail) throw new Error("PRODUCT_NOT_FOUND");
     const pctx = await getLiveContext(env, productIdValue);
     if (!pctx) throw new Error("PRODUCT_NOT_FOUND");
-    const snapshot = await live.fetchLiveProduct(env, { productId: productIdValue, storeId: pctx.storeId, asin: pctx.asin, mid: pctx.mid, currency: pctx.currency, include: ["listing", "performance", "profit", "competitor"] });
+    const snapshot = await live.fetchLiveProduct(env, { productId: productIdValue, storeId: pctx.storeId, asin: pctx.asin, msku: s(pctx.product.sku), mid: pctx.mid, currency: pctx.currency, include: ["listing", "performance", "profit", "competitor"] });
     await updateSession(env, sessionId, { product_id: productIdValue, store_id: pctx.storeId, context: { last_intent: "plan", last_asin: pctx.asin, last_live_at: snapshot.fetched_at } });
-    const knowledge = await searchKnowledge(env, `${input.activity_type || ""} ${input.goal || ""} ${message}`, { productId: productIdValue, limit: 8 });
-    const conflicts = await knowledgeConflicts(env, { site: pctx.marketplace, activityType: input.activity_type });
+    const knowledge = await searchKnowledge(env, `${input.activity_type || ""} ${input.goal || ""} ${message}`, { productId: productIdValue, site: pctx.marketplace, limit: 8 });
+    const conflicts = await knowledgeConflicts(env, { productId: productIdValue, site: pctx.marketplace, activityType: input.activity_type });
     const discount = clamp(Number(input.discount_pct ?? 15), 0, 90);
-    const ruleCheck = await checkRuleConstraints(env, { site: pctx.marketplace, activityType: input.activity_type, discountPct: discount });
+    const ruleCheck = await checkRuleConstraints(env, { productId: productIdValue, site: pctx.marketplace, activityType: input.activity_type, discountPct: discount });
     const dates = (input.start_date && input.end_date) ? { start: input.start_date, end: input.end_date, assumption: "使用页面指定日期" } : planDates(message);
     const referencePrice = snapshot.listing?.price ?? snapshot.listing?.listing_price ?? n((detail.snapshot as Record<string, unknown> | null)?.latest_price) ?? n((detail.snapshot as Record<string, unknown> | null)?.price);
     if (referencePrice === null || referencePrice <= 0) {
@@ -1241,7 +1285,7 @@ export async function assistantChat(env: Env, input: AssistantInput): Promise<Re
         for (const p of products) {
           const c = await getLiveContext(env, s(p.id));
           if (!c || !c.asin) continue;
-          const snap = await live.fetchLiveProduct(env, { productId: s(p.id), storeId: c.storeId, asin: c.asin, mid: c.mid, currency: c.currency, include: ["listing", "performance"] });
+          const snap = await live.fetchLiveProduct(env, { productId: s(p.id), storeId: c.storeId, asin: c.asin, msku: s(c.product.sku), mid: c.mid, currency: c.currency, include: ["listing", "performance"] });
           details.push({ product_id: s(p.id), display_name: c.productName, asin: c.asin, available_qty: snap.listing?.available_qty ?? null, sessions: snap.performance?.sessions ?? null, amount: snap.performance?.amount ?? null, completeness: snap.completeness, fetched_at: snap.fetched_at, errors: snap.errors });
           rows.push(`- ${c.productName}（${c.asin}）：可售 ${snap.listing?.available_qty ?? "—"}，近30天销售额 ${snap.performance?.amount ?? "—"}，会话 ${snap.performance?.sessions ?? "—"}${snap.listing?.available_qty === 0 ? "，**断货风险**" : ""}`);
         }
@@ -1258,7 +1302,7 @@ export async function assistantChat(env: Env, input: AssistantInput): Promise<Re
   const pctx = await getLiveContext(env, s(prod.product.id));
   if (!pctx) throw new Error("PRODUCT_NOT_FOUND");
   const include = intent === "inventory" ? ["listing"] : intent === "rank" ? ["listing"] : intent === "profit" ? ["profit", "listing"] : intent === "ads" ? ["ads", "performance"] : intent === "buybox" ? ["competitor", "performance", "listing"] : intent === "shipment" ? ["shipments", "listing"] : intent === "promotion_words" ? ["keyword", "listing"] : intent === "traffic" ? ["performance", "listing"] : ["listing", "performance", "profit", "ads", "competitor"];
-  const snapshot = await live.fetchLiveProduct(env, { productId: s(prod.product.id), storeId: pctx.storeId, asin: pctx.asin, mid: pctx.mid, currency: pctx.currency, include });
+  const snapshot = await live.fetchLiveProduct(env, { productId: s(prod.product.id), storeId: pctx.storeId, asin: pctx.asin, msku: s(pctx.product.sku), mid: pctx.mid, currency: pctx.currency, include });
   await updateSession(env, sessionId, { product_id: s(prod.product.id), store_id: pctx.storeId, context: { last_intent: intent, last_asin: pctx.asin, last_live_at: snapshot.fetched_at } });
   const reply = formatLiveAnswer(pctx, snapshot, intent);
   await addAssistantMessage(env, sessionId, reply, [], liveToolCalls(snapshot));
@@ -1386,31 +1430,67 @@ export async function confirmPlan(env: Env, id: string): Promise<Record<string, 
 export async function recalcPlan(env: Env, id: string, newReference: number, reason = "参考价变化"): Promise<Record<string, unknown>> {
   const plan = await getPlan(env, id);
   if (!plan) throw new Error("PLAN_NOT_FOUND");
-  if (!(newReference > 0)) throw new Error("REFERENCE_INVALID");
+  if (!Number.isFinite(newReference) || !(newReference > 0)) throw new Error("REFERENCE_INVALID");
   const oldRef = Number(plan.reference_price) || 0;
   if (!oldRef) throw new Error("REFERENCE_MISSING");
   const ratio = newReference / oldRef;
-  const items = ((plan.items || []) as Record<string, unknown>[]).filter((i) => s(i.item_type) === "price");
-  const detail = await ops.getProductDetail(env, s(plan.product_id), 14) as Record<string, unknown> | null;
-  if (!detail) throw new Error("PRODUCT_NOT_FOUND");
+  const cutoff = today();
+  const items = ((plan.items || []) as Record<string, unknown>[]).filter(i =>
+    i.item_type === "price" && i.status === "pending" && !i.price_plan_id && s(i.start_date) > cutoff);
+  if (!items.length) throw new Error("NO_FUTURE_PENDING_PRICES");
+  const product = await env.DB.prepare("SELECT id FROM product_catalog WHERE id=? AND store_id=? AND is_active=1")
+    .bind(plan.product_id, plan.store_id).first();
+  if (!product) throw new Error("PRODUCT_NOT_FOUND");
   const newId = uid("plan");
   const versionNo = Number(plan.version_no || 1) + 1;
   const ts = nowIso();
   const summary = `参考价由 ${oldRef} 调整为 ${newReference}（${reason}）。生成新版本 v${versionNo}；原计划 ${s(plan.status)} 保持不变，未覆盖已确认或已执行记录。`;
-  await env.DB.prepare(
+  const batch = [env.DB.prepare(
     `INSERT INTO ai_plan_versions (id,session_id,product_id,store_id,title,activity_type,status,reference_price,reference_source,reference_observed_at,reference_type,base_price,min_margin,currency,knowledge_refs,input_json,summary,version_no,parent_plan_id,created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).bind(newId, plan.session_id || null, plan.product_id, plan.store_id, `${s(plan.title)} · 重算 v${versionNo}`, plan.activity_type, "draft",
     newReference, "recalculated", nowIso(), plan.reference_type, newReference, null, plan.currency, plan.knowledge_refs,
-    json({ recalc_from: id, reason, old_reference: oldRef, new_reference: newReference }), summary, versionNo, id, ts).run();
+    json({ recalc_from: id, reason, old_reference: oldRef, new_reference: newReference }), summary, versionNo, id, ts)];
   for (const it of items) {
     const oldPrice = Number(it.price) || 0;
     const newPrice = Math.round(oldPrice * ratio * 100) / 100;
-    await env.DB.prepare(
+    batch.push(env.DB.prepare(
       `INSERT INTO ai_plan_items (id,plan_id,phase,item_type,title,start_date,end_date,price,currency,details,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).bind(uid("pitem"), newId, it.phase, "price", s(it.title).replace(String(oldPrice), String(newPrice)), it.start_date, it.end_date, newPrice, it.currency, `${s(it.details)}｜按参考价比例 ${ratio.toFixed(4)} 重算`, "pending", ts).run();
+    ).bind(uid("pitem"), newId, it.phase, "price", s(it.title).replace(String(oldPrice), String(newPrice)), it.start_date, it.end_date, newPrice, it.currency, `${s(it.details)}｜按参考价比例 ${ratio.toFixed(4)} 重算`, "pending", ts));
   }
-  await env.DB.prepare("INSERT INTO plan_dependencies (id,plan_id,depends_on_type,depends_on_id,rule_json,created_at) VALUES (?,?,?,?,?,?)")
-    .bind(uid("pdep"), newId, "plan", id, json({ old_reference: oldRef, new_reference: newReference, ratio, reason }), ts).run();
+  batch.push(env.DB.prepare("INSERT INTO plan_dependencies (id,plan_id,depends_on_type,depends_on_id,rule_json,created_at) VALUES (?,?,?,?,?,?)")
+    .bind(uid("pdep"), newId, "plan", id, json({ old_reference: oldRef, new_reference: newReference, ratio, reason }), ts));
+  await env.DB.batch(batch);
   return { plan_id: newId, version_no: versionNo, old_plan_id: id, old_reference: oldRef, new_reference: newReference, ratio, summary };
+}
+
+// Non-production acceptance probe. Return only coverage, never provider payloads.
+export async function verifyTestListings(env: Env, ids: string[]) {
+  if (env.APP_ENV !== "test") throw Error("TEST_ENV_REQUIRED");
+  if (ids.length !== 3 || new Set(ids).size !== 3) throw Error("THREE_PRODUCTS_REQUIRED");
+  const contexts: LiveProductContext[] = [];
+  for (const id of ids) {
+    const ctx = await getLiveContext(env,id);
+    if (!ctx?.asin || !ctx.storeId || !s(ctx.product.sku).trim()) throw Error("PRODUCT_IDENTITY_REQUIRED");
+    contexts.push(ctx);
+  }
+  const [a,b,c] = contexts;
+  if (a.asin !== b.asin || a.asin !== c.asin || a.storeId !== b.storeId ||
+      a.storeId === c.storeId || a.product.sku === b.product.sku) throw Error("TEST_SCOPE_INVALID");
+  const listing: boolean[] = [];
+  for (const ctx of contexts) {
+    const result = await live.fetchListing(env, ctx.storeId, ctx.asin, s(ctx.product.sku));
+    listing.push(result.ok && result.data?.msku === ctx.product.sku);
+  }
+  // Performance and profit are ASIN aggregates. Query once per store.
+  const stores = [];
+  for (const ctx of [a,c]) {
+    const performance = await live.fetchPerformance(env,ctx.storeId,ctx.asin,ctx.mid,30,ctx.currency);
+    const profit = await live.fetchProfit(env,ctx.storeId,ctx.asin,90,ctx.currency);
+    stores.push({
+      performance: performance.ok && performance.data?.units != null,
+      profit: profit.ok && profit.data?.gross_profit != null
+    });
+  }
+  return { listing, stores, matched: listing.every(Boolean) && stores.every(x => x.performance && x.profit) };
 }

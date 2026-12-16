@@ -84,6 +84,7 @@ async function newId(prefix: string, seed: string): Promise<string> {
 }
 
 export interface ProductRow {
+  integration_key: string;
   id: string;
   store_id: string;
   node_type: string;
@@ -103,8 +104,8 @@ export async function getProduct(env: Env, id: string): Promise<ProductRow | nul
 async function productScope(env: Env, product: ProductRow): Promise<{ ids: string[]; children: ProductRow[] }> {
   if (product.node_type !== "parent") return { ids: [product.id], children: [] };
   const { results } = await env.DB
-    .prepare("SELECT * FROM product_catalog WHERE parent_id = ? AND is_active = 1 ORDER BY sku")
-    .bind(product.id)
+    .prepare("SELECT * FROM product_catalog WHERE parent_id = ? AND is_active = 1 AND node_type='child' AND store_id=? AND integration_key=? ORDER BY sku")
+    .bind(product.id, product.store_id, product.integration_key)
     .all<ProductRow>();
   const children = results ?? [];
   return { ids: [product.id, ...children.map((c) => c.id)], children };
@@ -238,9 +239,10 @@ export async function computeForecast(env: Env, productIdValue: string, periodDa
       .prepare(
         `SELECT s.*, p.display_name, p.sku, p.asin FROM product_inventory_snapshots s
          JOIN product_catalog p ON p.id = s.product_id
-         WHERE p.parent_id = ? AND p.is_active = 1 ORDER BY s.business_date DESC`
+         WHERE p.parent_id = ? AND p.is_active = 1 AND p.node_type='child'
+           AND p.store_id=? AND p.integration_key=? ORDER BY s.business_date DESC`
       )
-      .bind(productRow.id)
+      .bind(productRow.id, productRow.store_id, productRow.integration_key)
       .all<Record<string, unknown>>();
     const seen = new Set<string>();
     const latest: Record<string, unknown>[] = [];
@@ -310,7 +312,9 @@ export async function getProductDetail(env: Env, productIdValue: string, periodD
   const product = await getProduct(env, productIdValue);
   if (!product) return null;
   const scope = await productScope(env, product);
-  const parent = product.parent_id ? await getProduct(env, product.parent_id) : null;
+  const candidate = product.parent_id ? await getProduct(env, product.parent_id) : null;
+  const parent = candidate?.is_active && candidate.node_type === "parent" &&
+    candidate.store_id === product.store_id && candidate.integration_key === product.integration_key ? candidate : null;
   const tags = await env.DB
     .prepare("SELECT t.id,t.name,t.color FROM product_tag_assignments a JOIN product_tags t ON t.id=a.tag_id WHERE a.product_id=?")
     .bind(product.id)
@@ -326,9 +330,10 @@ export async function getProductDetail(env: Env, productIdValue: string, periodD
       .prepare(
         `SELECT s.*, p.display_name, p.sku, p.asin FROM product_inventory_snapshots s
          JOIN product_catalog p ON p.id = s.product_id
-         WHERE p.parent_id = ? AND p.is_active = 1 ORDER BY s.business_date DESC`
+         WHERE p.parent_id = ? AND p.is_active = 1 AND p.node_type='child'
+           AND p.store_id=? AND p.integration_key=? ORDER BY s.business_date DESC`
       )
-      .bind(product.id)
+      .bind(product.id, product.store_id, product.integration_key)
       .all<Record<string, unknown>>();
     const seen = new Set<string>();
     for (const r of results ?? []) {
@@ -363,8 +368,8 @@ export async function getProductDetail(env: Env, productIdValue: string, periodD
 }
 
 async function resolveStoreId(env: Env, productIdValue: string, storeId?: string): Promise<string> {
-  if (storeId) return storeId;
-  const p = await env.DB.prepare("SELECT store_id FROM product_catalog WHERE id=?").bind(productIdValue).first<{ store_id: string }>();
+  const p = await env.DB.prepare("SELECT store_id FROM product_catalog WHERE id=? AND is_active=1").bind(productIdValue).first<{ store_id: string }>();
+  if (storeId && storeId !== p?.store_id) throw new Error("PRODUCT_STORE_MISMATCH");
   return p?.store_id || "";
 }
 
@@ -693,6 +698,8 @@ export async function addCompetitor(
   if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error("ASIN_INVALID");
   const marketplace = (input.marketplace || "US").trim().toUpperCase();
   const ts = nowIso();
+  const linkStore = input.product_id ? await resolveStoreId(env, input.product_id, input.store_id) : "";
+  if (input.product_id && !linkStore) throw new Error("PRODUCT_NOT_FOUND");
   let competitor = await env.DB.prepare("SELECT * FROM competitors WHERE marketplace=? AND asin=?").bind(marketplace, asin).first<{ id: string }>();
   if (!competitor) {
     const id = await newId("cmp", `${marketplace}|${asin}`);
@@ -705,7 +712,6 @@ export async function addCompetitor(
     await env.DB.prepare("UPDATE competitors SET note_name=?, updated_at=? WHERE id=?").bind(input.note_name, ts, competitor.id).run();
   }
   let linkId: string | undefined;
-  const linkStore = input.store_id || (input.product_id ? await resolveStoreId(env, input.product_id, "") : "");
   if (input.product_id && linkStore) {
     const existing = await env.DB.prepare("SELECT id FROM product_competitor_links WHERE product_id=? AND competitor_id=?").bind(input.product_id, competitor.id).first<{ id: string }>();
     if (existing) {

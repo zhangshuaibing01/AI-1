@@ -128,12 +128,48 @@
     more.style.display = state.items.length < state.total ? "block" : "none";
   }
 
+  var overviewVersion = 0;
+  var listVersion = 0;
+  var scopeVersion = 0;
+
+  function resetScope() {
+    scopeVersion++;
+    listVersion++;
+    state.items = [];
+    state.total = 0;
+    state.offset = 0;
+    state.children = {};
+    state.expanded = {};
+    document.getElementById("more-wrap").style.display = "none";
+    renderRows();
+    renderStats();
+  }
+
+  function selectStore(id) {
+    clearTimeout(timer);
+    state.storeId = id;
+    state.q = "";
+    state.tagId = "";
+    tagTarget = null;
+    document.getElementById("tag-mask").classList.remove("show");
+    document.getElementById("q").value = "";
+    document.getElementById("tag-filter").value = "";
+    resetScope();
+    renderStores();
+  }
+
   function loadOverview() {
+    var version = ++overviewVersion;
     return api("/api/products/overview").then(function (d) {
+      if (version !== overviewVersion) return;
       state.stores = d.stores || [];
       state.tags = d.tags || [];
       state.stats = d.stats || {};
-      if (!state.storeId && state.stores.length) state.storeId = state.stores[0].store_id;
+      if (state.storeId && !state.stores.some(function (s) { return s.store_id === state.storeId; })) {
+        selectStore(null);
+      } else if (!state.storeId && state.stores.length && !scopeVersion) {
+        state.storeId = state.stores[0].store_id;
+      }
       renderStores();
       renderTagFilter();
       renderStats();
@@ -149,22 +185,43 @@
 
   function loadProducts(reset) {
     if (!state.storeId) return Promise.resolve();
-    if (reset) { state.offset = 0; state.items = []; } else { state.offset = state.items.length; }
+    if (reset) {
+      resetScope();
+      document.getElementById("rows").innerHTML = '<tr><td colspan="6" class="pc-empty">正在加载…</td></tr>';
+    } else { state.offset = state.items.length; }
+    var version = ++listVersion;
     var qs = "store_id=" + encodeURIComponent(state.storeId) +
       "&q=" + encodeURIComponent(state.q) +
       "&tag_id=" + encodeURIComponent(state.tagId) +
       "&offset=" + state.offset + "&limit=" + state.limit;
     return api("/api/products?" + qs).then(function (d) {
+      if (version !== listVersion) return;
+      if (!Array.isArray(d.items) || d.items.some(function (item) { return item.store_id !== state.storeId; })) {
+        throw Error("产品店铺不匹配，请刷新");
+      }
       state.total = d.total || 0;
       state.items = reset ? d.items : state.items.concat(d.items);
       renderRows();
       renderStats();
-    }).catch(function (e) { banner(e.message, "error"); });
+    }).catch(function (e) {
+      if (version !== listVersion) return;
+      if (reset) document.getElementById("rows").innerHTML = '<tr><td colspan="6" class="pc-empty">产品加载失败，请重试</td></tr>';
+      banner(e.message, "error");
+    });
   }
 
   function loadChildren(parentId) {
+    var scope = scopeVersion;
     return api("/api/products/" + parentId + "/children?limit=200").then(function (d) {
-      state.children[parentId] = d.items || [];
+      if (scope !== scopeVersion) return;
+      if (!Array.isArray(d.items) || d.items.some(function (item) {
+        return item.store_id !== state.storeId || item.parent_id !== parentId;
+      })) throw Error("子体归属不匹配，请刷新");
+      state.children[parentId] = d.items;
+    }).catch(function (e) {
+      if (scope !== scopeVersion) return;
+      state.expanded[parentId] = false;
+      throw e;
     });
   }
 
@@ -260,11 +317,7 @@
   document.getElementById("store-list").addEventListener("click", function (ev) {
     var el = ev.target.closest("[data-store]");
     if (!el) return;
-    state.storeId = el.getAttribute("data-store");
-    state.q = ""; state.tagId = ""; state.expanded = {}; state.children = {};
-    document.getElementById("q").value = "";
-    document.getElementById("tag-filter").value = "";
-    renderStores();
+    selectStore(el.getAttribute("data-store"));
     loadProducts(true);
   });
 
